@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4.4 Focus 전환 및 강제 해제 처리**
+- 다음 논의: **LWGF 1.5.4.5 Cursor Boundary 및 Mode 전환 처리**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -522,9 +522,27 @@ InputSystem이 입력을 수신할 준비를 마친 뒤 Callback을 등록한다
 - InputSystem의 내부 데이터를 정리하기 전에 플랫폼 입력 전달을 차단한다. 이미 제거한 Window 또는 InputSystem에 접근하지 않는다.
 - 구체적인 내부 초기화·정리 함수와 플랫폼 연결 방식은 후속 설계 및 구현에서 결정한다.
 
+#### 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (합의 완료)
+
+- Focus 상실 시 GLFW의 후속 Release Callback에 의존하지 않고 InputSystem이 관리 중인 눌림 상태를 직접 해제한다. 기존 1.4.1 및 1.5.3.4 정책에 따라 강제 해제는 Action = Release, ReleaseReason = FocusLost로 표현한다.
+- Focus 상실 처리 순서 (Pending 영역):
+  1. Focus 상태를 false로 변경한다.
+  2. FocusEvent(focused = false)를 기록한다.
+  3. Down 상태인 Keyboard Key를 Key Enum 순서로 강제 해제한다.
+  4. Down 상태인 Mouse Button을 MouseButton Enum 순서로 강제 해제한다.
+  5. Mouse Delta 기준점을 무효화한다.
+- 위 순서는 Framework가 생성하는 강제 Release에만 적용하며 실제 수신된 입력을 재정렬하지 않는다. 각 해제 직후의 Modifier 상태를 해당 이벤트에 기록한다. 강제 Mouse Release는 마지막 유효 Mouse Position을 사용한다.
+- GLFW가 Focus 상실 이후 전달하는 중복 Release는 무시한다. 이미 Focus가 없는 상태에서 다시 Focus Lost가 전달되더라도 중복 FocusEvent 및 강제 해제를 생성하지 않는다.
+- Focus가 없는 동안 Keyboard Press / Repeat / Release, Mouse Button Press / Release, Mouse Move / Wheel 및 Text Input은 무시한다. Focus 전환 및 Cursor Enter / Leave는 별도 상태이므로 정상 처리한다.
+- Focus 복구 시 이전 Down 상태를 복원하거나 임의 Press를 생성하지 않는다 (B안). 정상적인 신규 Press부터 Down 상태를 갱신한다. Down 상태가 아닌 Key의 Repeat / Release는 무시한다. Text Input은 Keyboard와 독립적으로 기존 확정 문자 정책을 적용한다.
+- 실제 Focus 복구 시 Focus 상태를 갱신하고 복구 이벤트를 기록하며 Mouse Delta 기준점을 재설정한다. 기존에 수신한 정상 이벤트, Pressed / Released 정보 및 누적 이동량을 임의로 제거하지 않는다.
+- Focus 전환과 강제 해제는 Pending에서 처리하고 다음 공개 시점에 확정한다. 이미 Published된 이벤트 및 조회 상태는 변경하지 않는다.
+- Overflow 발생 시에도 Focus, Down / Released, Modifier 및 Delta 기준점의 상태 갱신을 모두 수행한다. 저장하지 못한 이벤트마다 기존 Overflow 정책에 따라 누락 횟수를 반영한다. Game / UI는 불완전한 이벤트 기록을 완전한 기록으로 가정하지 않는다.
+- 자동 일시정지, 드래그 취소 / 완료 등은 Game / UI 책임을 유지한다. Cursor Mode 이동 제한의 해제 및 복구는 1.5.4.5에서 결정한다.
+- 실제 Windows / GLFW에서 Focus 전환, 후속 Release, 누른 채 복귀하는 키 및 문자 입력을 검증한다. Window 없는 내부 상태 테스트에서도 강제 해제 순서, Modifier, 중복 방지 및 Overflow를 검증한다.
+
 #### 1.5.4 후속 논의 — 미확정
 
-- 1.5.4.4 Focus 전환 및 강제 해제 처리
 - 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
 - 1.5.4.6 내부 입력 처리 및 테스트 접점
 
@@ -572,8 +590,8 @@ Technical Design (3 / 6 합의):
   - [x] 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (Pending / Published 분리)
   - [x] 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (Application + static Callback + Window User Pointer)
   - [x] 1.5.4.3 InputSystem 초기화 및 종료 — B안 (실제 초기 환경 상태 조회 및 안전한 Resource 정리)
-  - [ ] **1.5.4.4 Focus 전환 및 강제 해제 처리 — 다음 논의**
-  - [ ] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
+  - [x] 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (InputSystem 직접 해제 + 신규 Press부터 복구)
+  - [ ] **1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — 다음 논의**
   - [ ] 1.5.4.6 내부 입력 처리 및 테스트 접점
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
