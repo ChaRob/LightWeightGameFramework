@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.4 일반·강제 Release 표현 방식**
+- 다음 논의: **LWGF 1.5.3.5 좌표 및 Unicode 데이터 타입**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -315,7 +315,7 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 | `CursorBoundaryEvent` | Cursor 내부 여부 (Enter / Leave) |
 
 - 입력 종류별 처리 편의성과 유사 데이터 구조의 중복 감소를 우선한다. 기존 수신 순서 및 발생 당시 정보 보존 정책을 유지한다.
-- Modifier는 1.5.3.3에서 확정한 공통 영역 표현을 사용한다. ReleaseReason의 표현과 유효 조건, Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
+- Modifier는 1.5.3.3에서 확정한 공통 영역 표현을 사용한다. ReleaseReason의 표현과 유효 조건은 1.5.3.4에서 확정한다. Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
 
 #### 1.5.3.3 Modifier 표현 방식 — C안 (합의 완료)
 
@@ -325,9 +325,23 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 - 예시 조회 함수: `IsLeftCtrl()`, `IsRightCtrl()`, `IsCtrl()`, `IsShift()`, `IsAlt()`, `IsSuper()` 등. 구체적 함수명 및 Bit 배치는 후속 API 설계에서 확정한다.
 - Bit Flag 저장값은 1바이트이며 전체 이벤트 크기는 Alignment 등을 고려하여 구현 단계에서 측정한다. Caps Lock / Num Lock 활성 상태 제공은 기존 정책대로 보류한다.
 
-#### 1.5.3 후속 논의 — 미확정
+#### 1.5.3.4 일반·강제 Release 표현 방식 — B안 (합의 완료)
 
-- 일반·강제 Release 구분.
+- 행동(Action)과 해제 원인(ReleaseReason)을 분리한다. 일반 해제와 강제 해제 모두 Action은 Release이다.
+- ReleaseReason은 KeyboardEvent와 MouseButtonEvent에만 포함하고 InputEvent 공통 영역이나 다른 Payload에는 추가하지 않는다.
+- `uint8_t` 기반 `enum class ReleaseReason`으로 다음 세 가지 의미를 표현한다. 구체적인 식별자와 API Signature는 최종 구조에서 확정한다.
+
+| Action | ReleaseReason (이름 후보) | 의미 |
+| --- | --- | --- |
+| Press / Repeat | None | 해제가 아닌 입력 (Repeat는 Keyboard만 해당) |
+| Release | Normal | 일반 입력 해제 |
+| Release | FocusLost | Focus 상실에 따른 강제 해제 |
+
+- 위 Action과 ReleaseReason의 유효 조합을 유지한다. 강제 해제도 기존 1.4.1에 따라 Released 상태에 반영하며 GLFW의 중복 해제를 방지한다.
+- Game / UI는 원인을 확인하여 드래그 취소 또는 완료 등 필요한 동작을 결정한다. Framework가 게임 행동을 결정하지 않는다.
+- 실제 필요가 확인되지 않은 다른 해제 원인은 선제적으로 추가하지 않는다. 구체적인 이벤트 생성 및 Focus 전환 순서는 1.5.4에서 설계한다.
+
+#### 1.5.3 후속 논의 — 미확정
 - Mouse Position / Delta / Wheel 표현, Unicode Code Point 타입.
 - 수신 순서 유지, 조회 결과 및 참조 Lifetime.
 - 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
@@ -372,8 +386,8 @@ Technical Design (2 / 6 합의):
   - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
   - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
   - [x] 1.5.3.3 Modifier 표현 방식 — C안 (Bit Flag + 조회 함수, 공통 영역 저장)
-  - [ ] **1.5.3.4 일반·강제 Release 표현 방식 — 다음 논의**
-  - [ ] 1.5.3.5 좌표 및 Unicode 데이터 타입
+  - [x] 1.5.3.4 일반·강제 Release 표현 방식 — B안 (ReleaseReason Enum 분리)
+  - [ ] **1.5.3.5 좌표 및 Unicode 데이터 타입 — 다음 논의**
   - [ ] 1.5.3.6 이벤트 조회 API 및 Lifetime
   - [ ] 1.5.3.7 최종 구조 및 Game 사용 예시
 - [ ] 1.5.4 Input Lifecycle
