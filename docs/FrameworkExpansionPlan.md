@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4 Input Lifecycle**
+- 다음 논의: **LWGF 1.5.4.2 GLFW Callback 등록 및 책임 분리**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -447,9 +447,35 @@ Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 
 위 예시는 개별 기능의 API 사용법을 설명한다. 실제 Game / UI Routing, 이벤트 소비, 드래그 정책 및 Overflow 발생 시 불완전한 기록에 대한 대응은 기존 책임 경계를 유지한다. 프레임 누적 Delta에는 Mouse Button Press 이전의 이동도 포함될 수 있으므로 순서가 중요한 드래그는 개별 이벤트를 사용한다. TextBox와 Camera는 이후 별도 설계 대상이다.
 
-### 1.5.4 Input Lifecycle — 다음 논의 (미확정)
+### 1.5.4 Input Lifecycle — 논의 중
 
-Callback 등록 및 책임, OS 수신·상태 갱신·프레임 경계, 초기화와 종료, Focus / Cursor Mode 전환, 프레임 외 Callback 및 기존 이벤트 보존, 플랫폼과 상태 처리의 테스트 접점 등을 설계한다.
+#### 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (합의 완료)
+
+- InputSystem 내부에서 입력 수집 영역(Pending)과 현재 프레임 공개 영역(Published)을 분리한다. Pending은 Callback으로 수신한 입력을 순서대로 처리하며, Published는 Game / UI가 조회하는 확정된 입력 데이터이다. 멀티스레딩을 도입하지 않는다.
+- Application의 기존 BeginFrame / EndFrame 호출 방식은 유지한다. BeginFrame에서 이전 Published의 유효 기간 종료 → glfwPollEvents()를 통한 추가 입력 수집 → 현재 프레임 입력 공개 확정 → 기존 DeltaTime 계산 순으로 처리하는 방향을 채택한다. 내부 함수명은 후보이다.
+- 이전 프레임 공개 이후 수신하여 아직 공개하지 않은 Pending 입력과 그 프레임별 전환 정보, 누적 이동량 및 Overflow 정보는 BeginFrame에서 제거하지 않는다.
+- 공개 시 이벤트뿐 아니라 Down / Pressed / Released, Modifier, Mouse Position / Delta / Wheel, Focus / Cursor Boundary 상태 및 Overflow 정보도 동일한 수집 구간을 기준으로 확정한다. 공개된 입력 데이터는 다음 BeginFrame까지 변경하지 않는다.
+- 공개 이후 발생하는 Callback은 Pending에 반영하고 다음 공개 시 전달한다. Pending의 지속 상태(Down 등)는 유지하고, 공개한 구간의 이벤트와 프레임별 전환·누적·Overflow 정보만 다음 수집 구간에 맞춰 초기화한다.
+- 1.4.3 Overflow 정책대로 이벤트 기록 실패와 상태 갱신을 분리한다. 1.5.3.6의 span / Pointer / Reference Lifetime 및 비소비형 조회 정책을 유지한다.
+- 두 이벤트 저장 영역 간 메모리 교환·재사용 및 실제 컨테이너 / 용량은 1.5.5에서 결정한다. Cursor Mode 제어의 적용 시점 및 요청 상태와 실제 적용 상태는 1.5.4.5에서 별도로 결정한다.
+
+프레임 처리 구조 예시 (내부 함수명은 후보이며 구현 코드가 아님):
+
+    void Application::BeginFrame()
+    {
+        m_input.BeginFrame();
+        glfwPollEvents();
+        m_input.PublishFrame();
+        // 기존 DeltaTime 계산
+    }
+
+#### 1.5.4 후속 논의 — 미확정
+
+- 1.5.4.2 GLFW Callback 등록 및 책임 분리
+- 1.5.4.3 InputSystem 초기화 및 종료
+- 1.5.4.4 Focus 전환 및 강제 해제 처리
+- 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
+- 1.5.4.6 내부 입력 처리 및 테스트 접점
 
 ### 1.5.5 Memory Management — 미확정
 
@@ -491,7 +517,13 @@ Technical Design (3 / 6 합의):
   - [x] 1.5.3.5 좌표 및 Unicode 데이터 타입 — double + X/Y Struct + char32_t
   - [x] 1.5.3.6 이벤트 조회 API 및 Lifetime — span + 프레임 한정 Lifetime + GetIf
   - [x] 1.5.3.7 최종 구조 및 Game 사용 예시
-- [ ] **1.5.4 Input Lifecycle — 다음 논의**
+- [ ] 1.5.4 Input Lifecycle — 논의 중
+  - [x] 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (Pending / Published 분리)
+  - [ ] **1.5.4.2 GLFW Callback 등록 및 책임 분리 — 다음 논의**
+  - [ ] 1.5.4.3 InputSystem 초기화 및 종료
+  - [ ] 1.5.4.4 Focus 전환 및 강제 해제 처리
+  - [ ] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
+  - [ ] 1.5.4.6 내부 입력 처리 및 테스트 접점
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
 
