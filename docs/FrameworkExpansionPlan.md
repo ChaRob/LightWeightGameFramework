@@ -1,0 +1,355 @@
+# LWGF 기능 확장 계획 및 설계 결정 기록
+
+- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
+- 다음 논의: **LWGF 1.5.3 Event Structure**
+- 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
+- 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
+- 기본 원칙: [Goals.md](Goals.md) 유지.
+
+## 1. 배경 및 Product Goal
+
+LWGF를 사용하는 MazeRunner의 Puzzle / Endless / Editor / Custom Mode를 설계하면서 입력, 문자 표시·편집, 렌더링, UI 및 Viewport의 공통 기능 필요성이 확인되었다. MazeRunner의 후속 구조 설계를 잠시 중단하고 LWGF 확장 설계를 진행한다.
+
+**Game First, Keep It Lightweight.** 범용 게임 엔진을 만드는 것이 목적이 아니다. 작은 2D 게임을 코드 중심으로 개발할 때 플랫폼 처리의 반복, 개발 시간 및 실수를 줄이면서 경량성과 자유도를 유지한다. 실제 필요성이 확인된 기능부터 최소 구현·검증하고 과도한 추상화 및 측정 전 최적화를 피한다.
+
+- C++20, CMake, Windows 우선, GLFW / OpenGL / GLAD, stb / miniaudio.
+- Android는 향후 검토 대상이며 이번 구현 범위는 아니다.
+- 실제 게임은 별도 저장소에서 LWGF를 Git Submodule로 참조한다.
+- [LWGF 저장소](https://github.com/ChaRob/LightWeightGameFramework), [MazeRunner 저장소](https://github.com/ChaRob/LWGF-MazeRunner).
+
+## 2. 현재 기준 상태
+
+2026-12-08 문서 작성 전 브랜치 확인 기준:
+
+- LWGF v0.0.9.
+- main: 6e1184bb0b397d0d3b8d8561b4eb1042438f6a36.
+- develop: 26a9adb73d1c92ec84494ea2dbf9bdc0df5a0057.
+- develop은 main보다 4커밋 뒤에 있으며 develop에만 있는 커밋은 없다. 두 HEAD의 Git tree SHA는 39aa04f235132ff4ac4a16b85b80cd7496a164f5로 동일하다. 이 문서 PR은 develop을 기준으로 하며 기존 브랜치 동기화는 수행하지 않는다.
+
+기존 구현: Application / Game Loop / Window / Frame Time, 120개 Key 식별자, 3개 Mouse Button 처리, Rectangle / Texture / Texture Region / Sprite Animation, 출력 가능한 ASCII 95개 문자 기반 Text Rendering 및 Font Loading / Text Width Measurement, Audio / Volume, Asset Reader / Asset Package, SampleGame / CTest. GLFW 3.5.1, CMake의 Windows Debug / Release CI 구조를 이전 검토에서 확인했다.
+
+주요 제약:
+
+- Application에서 프레임별 상태 폴링을 하므로 같은 프레임 내 Press와 Release가 모두 발생하면 누락될 수 있다.
+- MouseButton에 8개 버튼이 정의되어 있지만 실제 처리는 3개이며, 미지원 값이 Left로 잘못 매핑될 수 있다.
+- Mouse Wheel, Mouse Delta, 순서 있는 입력 이벤트 및 Unicode 문자 입력 API가 없다.
+- IME와 한글 렌더링, Line / Rotation / Clipping 공개 API, 범용 UI Core / Component, Camera2D는 아직 구현되지 않았다.
+
+위 기준은 기존 코드의 정적 검토이며 실행·성능 측정 결과가 아니다. 실제 구현 전 최신 저장소 상태 및 차이를 다시 확인한다.
+
+## 3. Framework와 Game의 책임 경계 (합의)
+
+| LWGF | Game |
+| --- | --- |
+| Application / 플랫폼 실행 환경 | 게임 규칙 및 상태 |
+| Keyboard / Mouse / 향후 Touch, 문자 입력 | 게임 행동·단축키·입력 예약 |
+| Text / Font / Resource | 게임 모드, Scene 및 화면 전환 |
+| Rendering / Animation / Audio / Asset | UI 배치·스타일·게임별 동작 |
+| 범용 UI Core 및 재사용 가능한 Component | 스테이지 데이터, 게임 전용 Editor, 자동 검증 및 탐색 |
+| 범용 입력 정보 제공 | 게임 기록, Steam 연동 |
+
+SceneManager의 LWGF 편입은 보류한다. UI Component에 게임 규칙을 포함하지 않는다. Puzzle Core는 LWGF 및 그래픽 실행 환경에 직접 의존하지 않고 독립적으로 실행·테스트할 수 있게 한다.
+
+## 4. 확장 Roadmap
+
+6단계 개발 계획은 채택하되 아래 기능은 별도 합의가 없는 한 개발 후보이다. 모든 항목을 완성한 뒤에만 다음 단계를 시작해야 한다는 의미는 아니며 실제 게임 요구 및 의존 관계에 따라 최소 단위로 검증한다.
+
+| 단계 | 우선 후보 | 후속 후보 | 보류 |
+| --- | --- | --- | --- |
+| LWGF 1. Input System | Wheel, Delta, 입력 이벤트, Unicode 확정 문자, 8개 마우스 버튼, Cursor Mode 및 공통 예외 정책 (아래 상세 합의 참조) | IME, Clipboard | Touch, Gamepad, 정밀 입력 기록, 장치 식별, Raw Mouse Input |
+| LWGF 2. Text / Font System | UTF-8 및 한글 렌더링, 크기 측정 개선, 정렬 | 여러 줄, Word Wrap | Kerning, Font Fallback |
+| LWGF 3. Rendering System | Line, Rectangle Border, Clipping, Texture / Shape Rotation | Dashed Line | Render Target, Batch 최적화 |
+| LWGF 4. UI Core System | UI Element, Bounds / Hit Test, Focus, Input Routing 및 소비, Visibility, Enabled / Disabled, Parent / Child, Hover / Pressed, Z-Order, Style, Layout / Alignment, Anchor | 실제 사용에 따라 검토 | 복잡한 자동 Layout, 범용 UI Animation |
+| LWGF 5. UI Components | Label, Button, Panel, TextBox, CheckBox, Numeric Input, ListBox, ScrollView, ComboBox, Dialog, ProgressBar | RadioButton, Slider, TabControl, Tooltip | TreeView, DataGrid |
+| LWGF 6. Viewport / Camera | Zoom, Pan, 화면·게임 좌표 변환, Viewport 영역 제한 | 해상도 Scaling | Camera Shake, Camera Following |
+
+UI는 Retained / Immediate / Hybrid를 비교한다. Retained Mode를 우선 검토하되 미확정이다. UI Core는 최소 Component로 사용성을 검증하며 모든 후보를 필수로 취급하지 않는다. TextBox의 커서·선택·편집·Clipboard·IME 연동은 별도 설계한다. Unicode 전체 글리프를 무조건 로드하지 않는다. 렌더링 최적화는 측정 후 진행한다.
+
+이번 확장 제외: SceneManager, ECS, Physics Engine, Networking, Global Event Bus, 범용 ThreadPool / Job System, 범용 Game Editor / UI Editor, Android 구현. 향후 실제 필요성에 따라 별도 검토한다.
+
+---
+
+# LWGF 1. Input System
+
+## Product Goal 및 사용 사례
+
+기존 상태 조회 API의 간편함을 유지하면서 프레임 사이 짧은 입력의 누락을 줄이고, Game 및 UI에서 입력의 순서·횟수·발생 당시 정보를 확인할 수 있게 한다. 저사양 환경에서 프레임 지연이 발생할 수 있음을 고려한다.
+
+MazeRunner의 직접적인 사용 사례: Puzzle Mode 유효 행동과 입력 순서, Editor Mode 클릭·드래그·단축키(Ctrl+Z/Y/S/D 등), 휠 확대·축소와 가운데 버튼 화면 이동, UI와 스테이지 이름·속성 입력. Editor Mode의 Cursor 제한도 사용 후보이다.
+
+LWGF는 수신한 입력을 정확하게 제공한다. 모든 입력을 게임 행동으로 처리할지, 예약할지, 무시할지, 편집 이력을 어떻게 관리할지는 Game의 책임이다. OS / 플랫폼이 전달하지 못한 입력까지 복구한다고 보장하지 않는다.
+
+## 1.1 입력 이벤트 및 상태 조회 (합의 완료)
+
+### 1.1.1 이벤트 보존 범위 — B-2안
+
+- 기존 상태 조회 API와 순서 있는 이벤트를 함께 제공한다.
+- Keyboard Press / Repeat / Release 및 Mouse Button Press / Release를 구분한다.
+- 동일 프레임 내 복수 입력, 장치 간 수신 순서를 보존한다.
+- 이벤트 발생 당시 Modifier 및 Mouse Button 좌표를 제공한다.
+- 정밀 Timestamp, 장치 식별, 장기 기록 및 Replay(B-3)는 후속 후보이며 선행 구현하지 않는다.
+
+### 1.1.2 이벤트 보존 기간 — A안
+
+- BeginFrame 완료 이후 해당 프레임 동안 조회할 수 있고, 다음 프레임 시작 시 이전 이벤트 및 프레임별 전환 정보를 제거한다.
+- 지속적인 Down 상태는 유지한다.
+- 아직 Game에 전달되지 않은 신규 입력을 초기화 과정에서 제거하지 않는다.
+- 입력을 여러 번 조회할 수 있다. 장기간 보존 및 예약은 Game에서 담당한다.
+
+### 1.1.3 상태 조회 API 반환 정책 — B안
+
+기존 API 명칭과 호출 방식은 유지한다. Keyboard 및 Mouse Button에 동일하게 적용한다.
+
+| API | 의미 |
+| --- | --- |
+| Down | 프레임에서 확정된 현재 눌림 상태 |
+| Pressed | 해당 프레임에 한 번 이상 Press 발생 |
+| Released | 해당 프레임에 한 번 이상 Release 발생 (강제 해제 포함, 1.4.1 참조) |
+
+| 입력 (별도 명시 없는 경우 처음에는 Up) | Down | Pressed | Released |
+| --- | --- | --- | --- |
+| 없음 | false | false | false |
+| Press | true | true | false |
+| 이전부터 Down, 변화 없음 | true | false | false |
+| 이전부터 Down, Release | false | false | true |
+| Press → Release | false | true | true |
+| Press → Release → Press | true | true | true |
+
+Pressed와 Released는 동시에 true일 수 있다. 상태 API는 입력 횟수 및 순서를 표현하지 않으므로 필요 시 이벤트를 사용한다. 주석·사용 문서에 의미 변경을 명시하고 기존 SampleGame 및 MazeRunner의 회귀를 확인한다. 특히 Pressed / Released를 상호 배타적으로 가정한 코드에 주의한다.
+
+### 1.1.4 Repeat — B안
+
+- OS Repeat와 최초 Press를 구분하고 Repeat는 순서 있는 이벤트로 제공한다.
+- Repeat는 Pressed에 영향을 주지 않는다.
+- 별도의 IsKeyRepeated API 및 Framework 자체 반복 타이머는 초기 제외한다.
+- 게임의 반복 이동·공격 등의 반복 주기는 Game에서 결정한다.
+- 문자 반복 입력은 Text Input으로 별도 처리하며 Keyboard Repeat에서 문자를 직접 생성하지 않는다.
+
+### 1.1.5 이벤트 정보 및 순서 — B안
+
+- Left / Right Ctrl, Shift, Alt, Super를 구분하며 좌우 통합 Modifier 조회도 제공한다.
+- Caps Lock / Num Lock의 키 이벤트는 기존처럼 지원하되 잠금 활성화 상태 제공은 보류한다.
+- 이벤트의 Modifier는 해당 입력 전환이 반영된 직후의 상태를 기록한다. 좌우 중 하나라도 눌려 있으면 통합 상태는 활성이다.
+- 플랫폼 수신 순서를 유지하며 장치 간 임의 정렬, 병합, 중복 제거는 하지 않는다. 하드웨어의 정밀 발생 시간 순서는 보장하지 않는다.
+- Keyboard에는 Key 및 Press / Repeat / Release, Mouse Button에는 Button 및 Press / Release와 발생 당시 좌표를 제공한다. 해제 원인, 기타 이벤트별 정보는 아래 정책에 따른다.
+
+### 1.1.6 조회 및 소비 — A안
+
+비소비형 조회를 적용한다. 동일 프레임에서는 조회 순서와 횟수에 따라 원본 정보가 달라지지 않는다. InputSystem은 Routing 및 소비 기능을 구현하지 않는다.
+
+UI와 Game의 입력 충돌 및 명시적 소비는 LWGF 4 UI Core에서 별도로 검토한다. UI가 입력을 사용하더라도 원본 Down 상태를 임의로 변경하지 않는다.
+
+## 1.2 Mouse Input (합의 완료)
+
+### 1.2.1 Mouse Wheel — C안
+
+- 프레임별 수직·수평 누적 스크롤 이동량과 개별 Wheel 이벤트를 제공한다.
+- 소수점 이동량을 보존하고 다음 프레임에서 누적값을 0으로 초기화한다.
+- 개별 이벤트의 이동량, 발생 당시 좌표 및 Modifier, 다른 입력과의 수신 순서를 보존한다.
+- 확대 배율, 스크롤 속도, 방향 반전, 최소·최대 범위는 상위 계층 책임이다.
+
+### 1.2.2 Mouse Delta — C안
+
+- 기존 Mouse Position API를 유지하고 프레임별 Delta X / Y 및 개별 Move 이벤트를 제공한다.
+- 이벤트별 이동량, 이동 후 좌표 및 발생 당시 Modifier를 제공하며 다른 입력과의 순서를 유지한다.
+- 기존 좌측 하단 원점 좌표계를 유지한다. 오른쪽·위쪽은 양수, 왼쪽·아래쪽은 음수이다.
+- 프레임마다 Delta를 초기화하며 이동 없는 프레임에서는 0이다.
+- 최초 실행, Focus 복구, Cursor Mode 변경 및 추적 단절 후 재진입 시 가짜 Delta가 생기지 않도록 기준점을 재설정한다. 이미 수신한 정상 이동량은 보존한다.
+- 실제 수신한 Move 이벤트만 제공한다. OS에서 병합하거나 전달하지 않은 이동 경로를 복원하지 않는다. 빠른 미로 편집의 중간 Tile 보간은 Game 담당이다.
+- Raw Mouse Input은 보류, 마우스 가속 및 감도 설정은 제외한다.
+
+### 1.2.3 Mouse Button — B안
+
+- 기존 Enum의 Left, Right, Middle, Button4~Button8을 모두 지원한다. 기존 Roadmap의 추가 버튼 보류를 변경한다.
+- 모든 버튼에 Down / Pressed / Released 및 순서 있는 이벤트, 발생 당시 좌표와 Modifier 정책을 동일 적용한다.
+- 잘못된 버튼 조회는 false를 반환한다. 다른 버튼으로 대체하지 않는다.
+- 플랫폼이 전달하지 않는 물리 버튼 입력을 보장하거나 별도 장치 감지를 요구하지 않는다.
+- 8개 초과 버튼 및 장치별 식별은 보류한다.
+
+## 1.3 Unicode Text Input — B안 (합의 완료)
+
+- Keyboard Input과 Text Input을 분리한다.
+- 플랫폼에서 전달하는 확정 문자를 Unicode Code Point 단위로 수신한다. 영문, 숫자, 특수문자 및 다국어 코드 포인트를 지원한다.
+- 동일 프레임 복수 문자 및 다른 입력과의 플랫폼 수신 순서를 보존한다.
+- OS가 생성한 반복 문자 입력을 그대로 수신한다. 입력을 임의로 정규화하거나 콘텐츠 기준으로 필터링하지 않는다. 유효하지 않은 코드 포인트는 1.4.4에 따라 무시한다.
+- Backspace / Delete / 방향키 등의 편집 동작은 Keyboard Input에서 제공한다. 최대 길이, 숫자만 허용 등의 제한 및 실제 편집은 TextBox 또는 Game 책임이다.
+- UTF-8 문자열 처리 및 한글 렌더링은 LWGF 2에서, 커서·선택·삽입·삭제 등 편집 기능은 LWGF 5 TextBox에서 설계한다.
+- 한글 입력은 최종 지원 대상이다. 완전한 IME 조합 및 후보 창 연동은 TextBox 요구사항 확정 후 검토한다. Windows에서 한글 확정 문자 수신을 이번 단계에서 검증하고, 불가능하거나 불완전하면 최소 IME 처리의 선행 필요성을 다시 검토한다. 현재 지원을 보장한다는 의미가 아니다.
+- Clipboard는 후속 검토 대상으로 유지한다.
+
+## 1.4 공통 예외 정책 (합의 완료)
+
+### 1.4.1 Window Focus — C안
+
+- Focus 상태 조회 및 상실·복구 이벤트를 제공한다.
+- Focus 상실 시 눌려 있는 Key와 Mouse Button을 강제 해제하고, 일반 Release와 강제 Release를 이벤트에서 구분한다. 강제 해제도 Released 상태 API에 반영한다.
+- GLFW가 Focus 상실 이후 인위적인 Release를 전달할 수 있으므로 중복 해제를 방지한다.
+- Focus가 없는 동안 일반 입력을 차단하고, 복구 시 이미 눌려 있는 키의 임의 Press를 생성하지 않는다.
+- 복구 시 Mouse Delta 기준점을 재설정한다. 해당 프레임에서 이미 수신한 정상 이벤트는 제거하지 않고 순서를 유지한다.
+- 게임 자동 일시정지, 타이머 정지, 드래그 취소·완료, 문자열 유지 여부는 Game / UI 담당이다. 실제 사용자의 Release에만 반응하는 기능은 이벤트의 해제 원인을 확인한다.
+- 복구 시 실제로 눌린 채 유지된 키 및 플랫폼 Callback의 정확한 순서·처리는 Input Lifecycle에서 검토한다.
+
+### 1.4.2 Cursor Boundary / Mode — 수정 C안
+
+- Cursor 내부 여부 조회 및 Enter / Leave 이벤트를 제공한다. Window 경계 이탈과 Focus 상실을 구분한다.
+- Window 밖으로 이동했다는 이유만으로 강제 해제하지 않는다. 플랫폼에서 전달하는 외부 Move / Release는 처리하고 외부 좌표를 강제로 제한하지 않는다.
+- 재진입 시 임의 Press 생성 금지, 추적 단절 후 Delta 기준점 재설정. Focus 상실 시 1.4.1 정책을 적용한다.
+- Window 외부의 모든 입력이 전달된다고 보장하지 않으며 Windows에서 외부 드래그·Release를 검증한다.
+
+Cursor Mode 4개 지원 (이름은 후보, 실제 Signature 미확정):
+
+| 모드 | 의미 | GLFW 대응 |
+| --- | --- | --- |
+| Normal | 일반 커서 | GLFW_CURSOR_NORMAL |
+| Hidden | 커서 숨김 | GLFW_CURSOR_HIDDEN |
+| Confined | 커서 표시 및 Window 내부 이동 제한 | GLFW_CURSOR_CAPTURED |
+| Disabled | 커서 숨김 및 제한 없는 상대 이동용 가상 좌표 | GLFW_CURSOR_DISABLED |
+
+- 기본값 Normal. 실행 중 Mode 변경 및 조회 지원.
+- Focus 상실 시 이동 제한을 해제하고 복구 시 기존에 설정한 Mode를 복원한다.
+- Mode 변경이 만든 좌표 변화는 실제 사용자 Delta로 처리하지 않는다. 해당 프레임의 기존 정상 이동량과 이벤트는 보존한다.
+- 종료 시 Cursor 제어 해제. 잘못된 값 또는 플랫폼 미지원 모드 요청은 기존 Mode 유지 및 실패 반환.
+- ESC 자동 해제는 구현하지 않는다. 사용 여부와 적용 시점은 Game 담당이다. MazeRunner Editor Mode의 작업 중 외부 이탈 방지에 활용할 수 있다.
+- Cursor 위치 강제 변경, 명시적 Mouse Capture, 특정 내부 영역만 제한, Raw Mouse Input은 보류한다.
+- 실제 플랫폼 적용 상태와 요청 상태의 표현, Disabled 좌표 및 Focus / Cursor 전환 처리 방식은 후속 기술 설계에서 검토한다.
+
+### 1.4.3 Event Overflow — C안
+
+- 기본 이벤트 저장 공간을 확보하고 필요한 경우 동적으로 확장하되 최대 용량을 제한한다. 확보한 메모리는 다음 프레임에서도 재사용한다.
+- 최대 용량 초과 시 신규 이벤트 기록을 중단하고 기존 이벤트의 순서를 보존한다.
+- 기록 실패와 상태 갱신을 분리하여 Key / Mouse의 Down / Pressed / Released, Mouse Delta / Wheel 누적 및 Focus / Cursor 상태를 계속 갱신한다.
+- Overflow 여부 및 저장하지 못한 이벤트 수를 조회할 수 있어야 한다. 누락 횟수는 LWGF가 수신했지만 기록하지 못한 이벤트만 의미한다.
+- 다음 프레임에서 이벤트 및 Overflow 정보·누락 횟수를 초기화한다.
+- Overflow만으로 프로그램을 종료하지 않는다. Game / UI는 해당 프레임의 불완전한 이벤트 목록을 완전한 기록으로 취급하지 않아야 한다.
+- 이벤트 중요도에 따른 제거, Move 자동 병합, 장치별 Queue, 멀티스레드 입력 처리는 제외한다.
+- 기본·최대 용량, 자료구조, 할당 실패 처리 및 진단 정책은 Technical Design에서 확정한다.
+
+### 1.4.4 Invalid Input — B안
+
+| 상황 | 정책 |
+| --- | --- |
+| 잘못된 Key / MouseButton 조회 | false 반환 |
+| 잘못된 CursorMode 설정 | 실패 반환, 기존 Mode 유지 |
+| 플랫폼의 알 수 없는 Key / 미지원 버튼 | 무시 |
+| 유효하지 않은 Unicode Code Point | 무시 |
+| NaN / Infinity 등 유효하지 않은 Mouse 좌표 및 Wheel 값 | 해당 입력 무시 |
+| 정상적인 외부 좌표 (음수 등) | 허용 |
+| 다른 정상 입력으로 임의 대체 | 금지 |
+| 잘못된 입력만으로 강제 종료 | 금지 |
+
+Debug / Release의 실제 입력 처리 결과는 동일하게 유지한다. Debug에서는 잘못된 API 사용 및 비정상 입력의 진단 정보를 제공하고 일반적인 미지원 플랫폼 입력은 오류로 취급하지 않는다. 반복적인 출력으로 성능이 저하되지 않도록 하며 별도 범용 Logging System은 도입하지 않는다.
+
+## 1.5 Technical Design (논의 중)
+
+### 1.5.1 Architecture — B안 (합의 완료)
+
+Application이 InputSystem을 독립 클래스의 직접 멤버 객체로 소유하며 생명주기를 관리한다.
+
+| Application | InputSystem |
+| --- | --- |
+| GLFW 초기화 및 종료, Window 생성·제거 | Keyboard / Mouse 상태 및 Modifier |
+| Game Loop, Frame Time | Unicode 문자 및 입력 이벤트 저장 |
+| OS 이벤트 수집 호출 | Overflow, Focus에 따른 상태 처리 |
+| InputSystem 생명주기 관리 | Cursor Mode 정책 및 요청 관리 |
+
+InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSystem, MouseSystem, TextInputSystem 등으로 선제 세분화하지 않는다. Singleton, Service Locator, DI Framework, 불필요한 소유권 동적 할당을 도입하지 않는다.
+
+플랫폼 입력 수신과 내부 상태 처리를 구분해 Window 없이 입력 상태를 독립 테스트할 수 있게 한다. 실제 Callback 등록과 Window 제어 호출의 책임 및 플랫폼 접점은 Input Lifecycle에서 확정한다.
+
+예상 파일 구조 (후보):
+
+    include/framework/Application.h
+    include/framework/InputSystem.h
+    include/framework/InputEvent.h
+    include/framework/CursorMode.h
+    include/framework/Key.h
+    include/framework/MouseButton.h
+    src/Application.cpp
+    src/InputSystem.cpp
+    tests/InputSystemTests.cpp
+
+### 1.5.2 Public API 접근 정책 — B안 (합의 완료)
+
+- 기존 Application 입력 API는 호환 목적으로 유지하며 InputSystem으로 위임한다.
+- 신규 입력 API는 InputSystem에만 추가한다.
+- 단일 입력 상태를 관리하고 중복 저장하지 않는다.
+- Game은 Application이 소유한 InputSystem을 참조로 접근한다.
+- Game에서 조회와 Cursor 제어는 가능하지만 내부 입력 상태를 임의로 변경할 수 없다.
+
+사용 예시 (구체적 함수명 및 타입은 후보, 확정된 Signature가 아님):
+
+    // 기존 코드
+    _app.IsKeyPressed(Key::W);
+
+    // 신규 코드
+    auto& input = _app.GetInput();
+    input.IsKeyPressed(Key::W);
+    input.GetMouseX();
+    input.GetMouseDeltaX();
+    input.GetMouseWheelY();
+    input.GetEvents();
+    input.SetCursorMode(CursorMode::Confined);
+
+### 1.5.3 Event Structure — 다음 논의 (미확정)
+
+- 이벤트 종류 및 공통 정보 / 종류별 Payload 표현.
+- 단일 Struct, Union, std::variant 등의 대안과 메모리 크기 및 사용 편의성 비교.
+- 좌우 Modifier 및 통합 조회 표현, 일반·강제 Release 구분.
+- Mouse Position / Delta / Wheel 표현, Unicode Code Point 타입.
+- Focus / Cursor Enter / Leave 표현.
+- 수신 순서 유지, 조회 결과 및 참조 Lifetime.
+- 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
+
+### 1.5.4 Input Lifecycle — 미확정
+
+Callback 등록 및 책임, OS 수신·상태 갱신·프레임 경계, 초기화와 종료, Focus / Cursor Mode 전환, 프레임 외 Callback 및 기존 이벤트 보존, 플랫폼과 상태 처리의 테스트 접점 등을 설계한다.
+
+### 1.5.5 Memory Management — 미확정
+
+기본 용량, 최대 용량, 동적 확장 및 재사용, 메모리 할당 실패, Overflow 이후 상태 정상화와 진단을 설계한다. 수치는 예시가 아닌 실제 설계 결정 및 측정에 따라 확정한다.
+
+### 1.5.6 완료 기준 및 검증 방법 — 미확정
+
+아래 공통 검증 방향을 바탕으로 자동화 가능 항목, SampleGame 수동 항목, 실제 MazeRunner 회귀, 성능 측정 조건을 구체적으로 확정한다.
+
+## 5. 공통 완료 기준 및 검증 방향
+
+- 기존 C++20 / CMake 및 공개 API 호환성 최대한 유지, 단 Pressed / Released의 의미 변경은 문서화 및 회귀 검증.
+- 사용하기 쉬운 Game API, 명확한 Resource Ownership / Lifetime, 불필요한 외부 의존성 최소화.
+- 짧은 입력과 동일 프레임 복수 입력 및 장치 간 순서, Repeat, 좌우 Modifier, Wheel / Delta, 8개 Mouse Button 검증.
+- Unicode 및 Windows 한글 확정 문자, Focus 전환·강제 해제, 외부 드래그 및 Cursor Mode 전환, Overflow / Invalid Input 검증.
+- Window 없는 내부 상태 처리 CTest와 실제 Windows 입력 및 Cursor 동작의 SampleGame 검증을 구분.
+- Debug / Release 빌드, CTest, 기존 기능 회귀, MazeRunner 적용 가능성 및 기존 Endless Mode 입력 회귀.
+- 변경 전후 RAM / CPU / GPU / Frame Time / FPS / 시작 시간 및 가능한 경우 실행 파일·필수 파일 용량 비교. 측정 이전에 성능 목표 수치나 향상 효과를 확정하지 않는다.
+- 사용법 및 정책 문서 작성.
+
+## 6. 진행 현황과 후속 관리
+
+Requirement / Policy:
+
+- [x] 1.1 입력 이벤트와 상태 조회 (1.1.1~1.1.6)
+- [x] 1.2 마우스 이동 및 휠 (1.2.1~1.2.3)
+- [x] 1.3 Unicode 문자 입력 초기 범위
+- [x] 1.4 공통 예외 정책 (1.4.1~1.4.4)
+
+Technical Design (2 / 6 합의):
+
+- [x] 1.5.1 Architecture — B안
+- [x] 1.5.2 Public API 접근 정책 — B안
+- [ ] **1.5.3 Event Structure — 다음 논의**
+- [ ] 1.5.4 Input Lifecycle
+- [ ] 1.5.5 Memory Management
+- [ ] 1.5.6 완료 기준 및 검증 방법
+
+LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
+
+## 7. GitHub 및 논의 방식
+
+기존 브랜치 정책: feature/* → develop → main → Tag / GitHub Release. 기획은 docs/framework-expansion-plan 브랜치의 develop 대상 Draft PR에 누적한다. 설계가 완료되기 전에는 Merge하거나 실제 구현을 시작하지 않는다. 후속 기능 구현은 별도 feature 브랜치에서 진행한다.
+
+- 각 단계의 Product Goal / Requirement / Policy / Technical Design을 분리한다.
+- 이미 합의한 정책을 이유 없이 반복 논의하지 않는다. 기술적 제약, 충돌 또는 누락이 발견되면 근거를 들어 재검토한다.
+- 세부 항목별 대안과 장단점, 예외, 사용 예시 및 검증 가능한 완료 기준을 논의하고 사용자 합의 사항만 확정한다.
+- 합의한 항목을 동일 문서 및 PR에 후속 커밋으로 반영한다. 변경 파일 및 PR 상태를 다시 확인한다.
+- main / develop 직접 수정, 동기화 또는 Merge는 별도 승인 없이 하지 않는다.
+- 이번 최초 문서 PR은 문서만 변경한다. 코드 구현, 로컬 빌드, 실제 입력 및 성능 검증은 아직 수행하지 않았다.
