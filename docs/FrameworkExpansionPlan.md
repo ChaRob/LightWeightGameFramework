@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3 Event Structure**
+- 다음 논의: **LWGF 1.5.3.2 이벤트 종류 및 Payload 구성**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -290,7 +290,16 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
     input.GetEvents();
     input.SetCursorMode(CursorMode::Confined);
 
-### 1.5.3 Event Structure — 다음 논의 (미확정)
+### 1.5.3 Event Structure — 논의 중
+
+#### 1.5.3.1 이벤트 데이터 표현 방식 — C안 (합의 완료)
+
+- 단일 Struct, Tagged Union, `std::variant`를 비교한 결과 `std::variant` 기반의 종류별 Payload 표현을 채택한다.
+- 공통 정보와 이벤트별 Payload를 구분하고 단일 이벤트 컬렉션에서 수신 순서를 유지한다.
+- 이벤트 타입과 활성 Payload의 불일치 위험을 줄이기 위해 표준 라이브러리의 타입 관리를 활용한다. 이벤트별 상속, 가상 함수, 개별 Heap Allocation, Event Dispatcher, Global Event Bus 및 구독 시스템은 도입하지 않는다.
+- 실제 메모리 크기와 처리 비용은 구현 단계에서 `sizeof` 및 측정으로 검증한다. 구체적인 타입, 필드, 접근 API와 Signature는 후속 합의 대상이다.
+
+#### 1.5.3 후속 논의 — 미확정
 
 - 이벤트 종류 및 공통 정보 / 종류별 Payload 표현.
 - 단일 Struct, Union, std::variant 등의 대안과 메모리 크기 및 사용 편의성 비교.
@@ -336,7 +345,14 @@ Technical Design (2 / 6 합의):
 
 - [x] 1.5.1 Architecture — B안
 - [x] 1.5.2 Public API 접근 정책 — B안
-- [ ] **1.5.3 Event Structure — 다음 논의**
+- [ ] 1.5.3 Event Structure — 논의 중
+  - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
+  - [ ] **1.5.3.2 이벤트 종류 및 Payload 구성 — 다음 논의**
+  - [ ] 1.5.3.3 Modifier 표현 방식
+  - [ ] 1.5.3.4 일반·강제 Release 표현 방식
+  - [ ] 1.5.3.5 좌표 및 Unicode 데이터 타입
+  - [ ] 1.5.3.6 이벤트 조회 API 및 Lifetime
+  - [ ] 1.5.3.7 최종 구조 및 Game 사용 예시
 - [ ] 1.5.4 Input Lifecycle
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
