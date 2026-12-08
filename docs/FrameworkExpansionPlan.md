@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.2 이벤트 종류 및 Payload 구성**
+- 다음 논의: **LWGF 1.5.3.3 Modifier 표현 방식**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -299,13 +299,28 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 - 이벤트 타입과 활성 Payload의 불일치 위험을 줄이기 위해 표준 라이브러리의 타입 관리를 활용한다. 이벤트별 상속, 가상 함수, 개별 Heap Allocation, Event Dispatcher, Global Event Bus 및 구독 시스템은 도입하지 않는다.
 - 실제 메모리 크기와 처리 비용은 구현 단계에서 `sizeof` 및 측정으로 검증한다. 구체적인 타입, 필드, 접근 API와 Signature는 후속 합의 대상이다.
 
+#### 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (합의 완료)
+
+- 행동별 독립 타입 대신 입력 종류별 7개 Payload 타입으로 구분하고, 동일 종류 내 행동은 내부 데이터로 표현한다.
+- `std::variant`의 대안 타입으로 아래 7개 범주를 사용한다. 표의 타입명 및 필드명은 구체적인 API Signature 확정 전까지 후보이며, 필요한 정보의 구성은 합의 사항이다.
+
+| Payload (이름 후보) | 필요한 정보 |
+| --- | --- |
+| `KeyboardEvent` | Key, Action (Press / Release / Repeat), ReleaseReason |
+| `MouseButtonEvent` | Button, Action (Press / Release), Position, ReleaseReason |
+| `MouseMoveEvent` | 이동 후 Position, Delta |
+| `MouseWheelEvent` | 발생 당시 Position, 수직·수평 ScrollDelta |
+| `TextInputEvent` | Unicode CodePoint |
+| `FocusEvent` | Focus 상태 (Gained / Lost) |
+| `CursorBoundaryEvent` | Cursor 내부 여부 (Enter / Leave) |
+
+- 입력 종류별 처리 편의성과 유사 데이터 구조의 중복 감소를 우선한다. 기존 수신 순서 및 발생 당시 정보 보존 정책을 유지한다.
+- Modifier는 공통 영역으로 분리하는 방향을 검토하며, 구체적인 표현은 1.5.3.3에서 확정한다. ReleaseReason의 표현과 유효 조건, Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
+
 #### 1.5.3 후속 논의 — 미확정
 
-- 이벤트 종류 및 공통 정보 / 종류별 Payload 표현.
-- 단일 Struct, Union, std::variant 등의 대안과 메모리 크기 및 사용 편의성 비교.
 - 좌우 Modifier 및 통합 조회 표현, 일반·강제 Release 구분.
 - Mouse Position / Delta / Wheel 표현, Unicode Code Point 타입.
-- Focus / Cursor Enter / Leave 표현.
 - 수신 순서 유지, 조회 결과 및 참조 Lifetime.
 - 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
 
@@ -347,8 +362,8 @@ Technical Design (2 / 6 합의):
 - [x] 1.5.2 Public API 접근 정책 — B안
 - [ ] 1.5.3 Event Structure — 논의 중
   - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
-  - [ ] **1.5.3.2 이벤트 종류 및 Payload 구성 — 다음 논의**
-  - [ ] 1.5.3.3 Modifier 표현 방식
+  - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
+  - [ ] **1.5.3.3 Modifier 표현 방식 — 다음 논의**
   - [ ] 1.5.3.4 일반·강제 Release 표현 방식
   - [ ] 1.5.3.5 좌표 및 Unicode 데이터 타입
   - [ ] 1.5.3.6 이벤트 조회 API 및 Lifetime
