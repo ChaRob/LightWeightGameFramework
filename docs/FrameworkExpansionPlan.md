@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
-- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.7 최종 구조 및 Game 사용 예시**
+- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
+- 다음 논의: **LWGF 1.5.4 Input Lifecycle**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -290,7 +290,7 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
     input.GetEvents();
     input.SetCursorMode(CursorMode::Confined);
 
-### 1.5.3 Event Structure — 논의 중
+### 1.5.3 Event Structure — 합의 완료
 
 #### 1.5.3.1 이벤트 데이터 표현 방식 — C안 (합의 완료)
 
@@ -358,11 +358,96 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 - InputEvent는 `std::variant` 기반 Payload를 내부에 보관하고 `GetIf<T>() const` 형태의 읽기 전용 조회 함수를 제공한다 (이름 후보). 지원되는 Payload 타입과 활성 타입이 일치하면 `const T*`, 일치하지 않으면 `nullptr`을 반환하도록 `std::get_if`를 활용한다. 반환 Pointer도 동일한 Lifetime을 따른다.
 - 기존 상태 조회 API는 유지하며 이벤트 조회와 병행할 수 있다. 실제 Signature 및 사용 예시의 최종 합의는 1.5.3.7에서 진행한다.
 
-#### 1.5.3 후속 논의 — 미확정
+#### 1.5.3.7 최종 구조 및 Game 사용 예시 — 합의 완료
 
-- 최종 데이터 구조, Action 타입, 실제 Game 사용 예시와 API Signature. 합의 없이 확정하지 않는다.
+- `InputVector2`는 double x / y를 가진 단순 Struct로 정의한다.
+- `enum class InputAction : uint8_t`의 Press / Release / Repeat를 Keyboard와 Mouse Button에서 공통 사용한다. Mouse Button의 Repeat는 생성하지 않는다.
+- `enum class ReleaseReason : uint8_t`는 None / Normal / FocusLost를 사용하며 1.5.3.4의 유효 조합을 유지한다.
+- 7개 Payload의 데이터 구조는 다음과 같다. 기존 Key 및 MouseButton 타입을 유지한다.
 
-### 1.5.4 Input Lifecycle — 미확정
+| Payload | 필드 (타입) |
+| --- | --- |
+| KeyboardEvent | key (Key), action (InputAction), releaseReason (ReleaseReason) |
+| MouseButtonEvent | button (MouseButton), action (InputAction), releaseReason (ReleaseReason), position (InputVector2) |
+| MouseMoveEvent | position, delta (InputVector2) |
+| MouseWheelEvent | position, scrollDelta (InputVector2) |
+| TextInputEvent | codePoint (char32_t) |
+| FocusEvent | focused (bool) |
+| CursorBoundaryEvent | inside (bool) |
+
+- InputEvent는 ModifierState 및 7종 Payload의 std::variant를 private 멤버로 캡슐화한다. 별도의 EventType Enum 또는 중복 타입 식별자를 추가하지 않는다.
+- InputEvent의 공개 조회는 `const ModifierState& GetModifiers() const` 및 `template<typename T> const T* GetIf() const`를 채택한다. 이벤트 내부 참조 및 Pointer는 1.5.3.6 Lifetime을 따른다. Game이 이벤트 값을 복사해 소유할 경우 해당 복사본의 Lifetime은 Game이 관리한다.
+- ModifierState의 좌우별 및 통합 조회는 IsLeftCtrl / IsRightCtrl / IsCtrl, IsLeftShift / IsRightShift / IsShift, IsLeftAlt / IsRightAlt / IsAlt, IsLeftSuper / IsRightSuper / IsSuper 형태로 제공한다. 구체적인 Bit 배치는 내부 구현 세부 사항이다.
+
+InputSystem 공개 API 합의:
+
+| 분류 | 함수 | 반환형 |
+| --- | --- | --- |
+| Keyboard | IsKeyDown(Key), IsKeyPressed(Key), IsKeyReleased(Key) | bool |
+| Mouse Button | IsMouseButtonDown(MouseButton), IsMouseButtonPressed(MouseButton), IsMouseButtonReleased(MouseButton) | bool |
+| Mouse Position | GetMouseX(), GetMouseY() | double |
+| Mouse Position | GetMousePosition() | InputVector2 |
+| Mouse Delta | GetMouseDelta() | InputVector2 |
+| Mouse Wheel | GetMouseWheel() | InputVector2 |
+| Modifier | GetModifiers() | ModifierState |
+| Event | GetEvents() | std::span<const InputEvent> |
+| Focus | IsFocused() | bool |
+| Cursor | IsCursorInside() | bool |
+| Cursor | GetCursorMode() | CursorMode |
+| Cursor | SetCursorMode(CursorMode) | bool |
+| Overflow | HasEventOverflow() | bool |
+| Overflow | GetDroppedEventCount() | size_t |
+
+조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태의 표현, 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
+
+Game 사용 예시 (설계 예시이며 실제 구현이 아님):
+
+    auto& input = app.GetInput();
+
+    if (input.IsKeyDown(Key::W))
+        MoveForward();
+
+    for (const auto& event : input.GetEvents())
+    {
+        if (const auto* keyboard = event.GetIf<KeyboardEvent>())
+        {
+            if (keyboard->action == InputAction::Press &&
+                keyboard->key == Key::S &&
+                event.GetModifiers().IsCtrl())
+                SaveStage();
+        }
+        else if (const auto* mouse = event.GetIf<MouseButtonEvent>())
+        {
+            if (mouse->button == MouseButton::Left)
+            {
+                if (mouse->action == InputAction::Press)
+                    BeginDrag(mouse->position);
+                else if (mouse->action == InputAction::Release)
+                {
+                    if (mouse->releaseReason == ReleaseReason::Normal)
+                        CompleteDrag(mouse->position);
+                    else
+                        CancelDrag();
+                }
+            }
+        }
+        else if (const auto* move = event.GetIf<MouseMoveEvent>())
+        {
+            if (isDragging)
+                UpdateDrag(move->position);
+        }
+        else if (const auto* text = event.GetIf<TextInputEvent>())
+        {
+            textBox.InsertCharacter(text->codePoint);
+        }
+    }
+
+    auto wheel = input.GetMouseWheel();
+    camera.Zoom(wheel.y);
+
+위 예시는 개별 기능의 API 사용법을 설명한다. 실제 Game / UI Routing, 이벤트 소비, 드래그 정책 및 Overflow 발생 시 불완전한 기록에 대한 대응은 기존 책임 경계를 유지한다. 프레임 누적 Delta에는 Mouse Button Press 이전의 이동도 포함될 수 있으므로 순서가 중요한 드래그는 개별 이벤트를 사용한다. TextBox와 Camera는 이후 별도 설계 대상이다.
+
+### 1.5.4 Input Lifecycle — 다음 논의 (미확정)
 
 Callback 등록 및 책임, OS 수신·상태 갱신·프레임 경계, 초기화와 종료, Focus / Cursor Mode 전환, 프레임 외 Callback 및 기존 이벤트 보존, 플랫폼과 상태 처리의 테스트 접점 등을 설계한다.
 
@@ -394,19 +479,19 @@ Requirement / Policy:
 - [x] 1.3 Unicode 문자 입력 초기 범위
 - [x] 1.4 공통 예외 정책 (1.4.1~1.4.4)
 
-Technical Design (2 / 6 합의):
+Technical Design (3 / 6 합의):
 
 - [x] 1.5.1 Architecture — B안
 - [x] 1.5.2 Public API 접근 정책 — B안
-- [ ] 1.5.3 Event Structure — 논의 중
+- [x] 1.5.3 Event Structure — 합의 완료
   - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
   - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
   - [x] 1.5.3.3 Modifier 표현 방식 — C안 (Bit Flag + 조회 함수, 공통 영역 저장)
   - [x] 1.5.3.4 일반·강제 Release 표현 방식 — B안 (ReleaseReason Enum 분리)
   - [x] 1.5.3.5 좌표 및 Unicode 데이터 타입 — double + X/Y Struct + char32_t
   - [x] 1.5.3.6 이벤트 조회 API 및 Lifetime — span + 프레임 한정 Lifetime + GetIf
-  - [ ] **1.5.3.7 최종 구조 및 Game 사용 예시 — 다음 논의**
-- [ ] 1.5.4 Input Lifecycle
+  - [x] 1.5.3.7 최종 구조 및 Game 사용 예시
+- [ ] **1.5.4 Input Lifecycle — 다음 논의**
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
 
