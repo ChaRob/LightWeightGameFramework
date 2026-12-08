@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.6 이벤트 조회 API 및 Lifetime**
+- 다음 논의: **LWGF 1.5.3.7 최종 구조 및 Game 사용 예시**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -349,10 +349,18 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 - TextInputEvent의 확정 문자 하나는 `char32_t`로 저장한다. Unicode 유효성 검사는 별도로 수행하며, U+10FFFF 초과 값과 surrogate 범위(U+D800~U+DFFF)는 무시한다. UTF-8 문자열 편집, 렌더링 및 완전한 IME 지원의 범위는 기존 1.3 정책을 유지한다.
 - 구체적인 타입명과 필드명, 기존 공개 API의 호환 방식 및 Signature는 후속 설계에서 확정한다. 전체 이벤트의 실제 메모리 크기와 처리 비용은 구현 단계에서 측정한다.
 
+#### 1.5.3.6 이벤트 조회 API 및 Lifetime — 합의 완료 (반환 C안 + Payload 접근 B안)
+
+- 이벤트 컬렉션은 `std::span<const InputEvent>`를 값으로 반환하는 읽기 전용 View로 제공한다 (`GetEvents()` 이름 후보). InputSystem이 원본을 소유하며 조회 시 이벤트 복사나 추가 Heap Allocation을 요구하지 않는다. 공개 API는 특정 컨테이너 타입을 노출하지 않되 연속 메모리를 전제로 한다.
+- 기존 1.1.2 및 1.1.6에 따라 BeginFrame의 입력 수집 및 확정 완료 이후 수신 순서대로 조회하며, 해당 프레임 동안 공개된 컬렉션을 변경하지 않는다. 여러 차례 조회하여도 동일한 원본 이벤트를 비소비형으로 제공한다.
+- 다음 프레임 시작 또는 InputSystem 종료 시 기존 span과 원본 이벤트 및 Payload에 대한 Pointer / Reference의 사용 가능 기간이 종료된다. span 자체를 보관해도 데이터 수명이 연장되지 않으며 자동 무효화 알림을 보장하지 않는다. 장기 보존은 Game이 필요한 이벤트를 명시적으로 복사하여 소유한다.
+- 공개 이후 수신한 신규 Callback 때문에 공개된 이벤트를 변경하거나 미전달 입력을 버리지 않는다. 프레임 외 입력 보존 및 상태 확정의 구체적인 처리 방식은 1.5.4 Input Lifecycle에서 결정한다.
+- InputEvent는 `std::variant` 기반 Payload를 내부에 보관하고 `GetIf<T>() const` 형태의 읽기 전용 조회 함수를 제공한다 (이름 후보). 지원되는 Payload 타입과 활성 타입이 일치하면 `const T*`, 일치하지 않으면 `nullptr`을 반환하도록 `std::get_if`를 활용한다. 반환 Pointer도 동일한 Lifetime을 따른다.
+- 기존 상태 조회 API는 유지하며 이벤트 조회와 병행할 수 있다. 실제 Signature 및 사용 예시의 최종 합의는 1.5.3.7에서 진행한다.
+
 #### 1.5.3 후속 논의 — 미확정
 
-- 수신 순서 유지, 조회 결과 및 참조 Lifetime.
-- 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
+- 최종 데이터 구조, Action 타입, 실제 Game 사용 예시와 API Signature. 합의 없이 확정하지 않는다.
 
 ### 1.5.4 Input Lifecycle — 미확정
 
@@ -396,8 +404,8 @@ Technical Design (2 / 6 합의):
   - [x] 1.5.3.3 Modifier 표현 방식 — C안 (Bit Flag + 조회 함수, 공통 영역 저장)
   - [x] 1.5.3.4 일반·강제 Release 표현 방식 — B안 (ReleaseReason Enum 분리)
   - [x] 1.5.3.5 좌표 및 Unicode 데이터 타입 — double + X/Y Struct + char32_t
-  - [ ] **1.5.3.6 이벤트 조회 API 및 Lifetime — 다음 논의**
-  - [ ] 1.5.3.7 최종 구조 및 Game 사용 예시
+  - [x] 1.5.3.6 이벤트 조회 API 및 Lifetime — span + 프레임 한정 Lifetime + GetIf
+  - [ ] **1.5.3.7 최종 구조 및 Game 사용 예시 — 다음 논의**
 - [ ] 1.5.4 Input Lifecycle
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
