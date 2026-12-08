@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4.2 GLFW Callback 등록 및 책임 분리**
+- 다음 논의: **LWGF 1.5.4.3 InputSystem 초기화 및 종료**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -469,9 +469,18 @@ Game 사용 예시 (설계 예시이며 실제 구현이 아님):
         // 기존 DeltaTime 계산
     }
 
+#### 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (합의 완료)
+
+- Application이 GLFW Callback을 등록·해제하고 플랫폼 입력을 LWGF 타입으로 변환하여 InputSystem의 비공개 입력 처리 접점으로 전달한다. InputSystem은 GLFW Window를 소유하지 않고 GLFW 타입 및 함수에 직접 의존하지 않는 방향으로 구성한다.
+- 등록 대상은 glfwSetKeyCallback, glfwSetMouseButtonCallback, glfwSetCursorPosCallback, glfwSetScrollCallback, glfwSetCharCallback, glfwSetWindowFocusCallback, glfwSetCursorEnterCallback의 7종이다.
+- Application의 static 멤버 함수를 Callback으로 사용한다. glfwSetWindowUserPointer로 Application의 주소를 저장하고 glfwGetWindowUserPointer로 해당 객체에 접근한다. User Pointer는 비소유 참조이며 nullptr인 경우 입력 전달을 하지 않는다. 전역변수, Singleton 및 별도 GlfwInputAdapter 클래스는 도입하지 않는다.
+- Application은 GLFW Key / Button / Action 변환, 미지원 플랫폼 입력 필터링, 기존 좌측 하단 원점 좌표 변환 및 Callback에서 필요한 플랫폼 정보 수집을 담당한다.
+- InputSystem은 유효성 및 상태 전환 검사, 좌우 Key 상태 기반 Modifier 계산, Down / Pressed / Released 갱신, InputEvent 생성, 일반·강제 Release 구분, Pending / Published 및 Overflow 처리를 담당한다. GLFW의 통합 Modifier 값만으로 좌우 상태를 결정하지 않는다.
+- Callback 수신 및 상태 처리의 책임을 분리하여 Window 없이 내부 입력 처리를 테스트할 수 있게 한다. 실제 입력 처리 접점의 접근 제어 및 테스트 방식은 1.5.4.6에서 확정한다.
+- User Pointer 및 Callback의 초기화·해제 순서와 객체 수명은 1.5.4.3, Focus 처리 순서는 1.5.4.4, Cursor Mode의 플랫폼 제어 연결은 1.5.4.5에서 결정한다.
+
 #### 1.5.4 후속 논의 — 미확정
 
-- 1.5.4.2 GLFW Callback 등록 및 책임 분리
 - 1.5.4.3 InputSystem 초기화 및 종료
 - 1.5.4.4 Focus 전환 및 강제 해제 처리
 - 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
@@ -519,8 +528,8 @@ Technical Design (3 / 6 합의):
   - [x] 1.5.3.7 최종 구조 및 Game 사용 예시
 - [ ] 1.5.4 Input Lifecycle — 논의 중
   - [x] 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (Pending / Published 분리)
-  - [ ] **1.5.4.2 GLFW Callback 등록 및 책임 분리 — 다음 논의**
-  - [ ] 1.5.4.3 InputSystem 초기화 및 종료
+  - [x] 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (Application + static Callback + Window User Pointer)
+  - [ ] **1.5.4.3 InputSystem 초기화 및 종료 — 다음 논의**
   - [ ] 1.5.4.4 Focus 전환 및 강제 해제 처리
   - [ ] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
   - [ ] 1.5.4.6 내부 입력 처리 및 테스트 접점
