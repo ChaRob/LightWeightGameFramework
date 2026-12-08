@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.5 좌표 및 Unicode 데이터 타입**
+- 다음 논의: **LWGF 1.5.3.6 이벤트 조회 API 및 Lifetime**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -315,7 +315,7 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 | `CursorBoundaryEvent` | Cursor 내부 여부 (Enter / Leave) |
 
 - 입력 종류별 처리 편의성과 유사 데이터 구조의 중복 감소를 우선한다. 기존 수신 순서 및 발생 당시 정보 보존 정책을 유지한다.
-- Modifier는 1.5.3.3에서 확정한 공통 영역 표현을 사용한다. ReleaseReason의 표현과 유효 조건은 1.5.3.4에서 확정한다. Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
+- Modifier는 1.5.3.3에서 확정한 공통 영역 표현을 사용한다. ReleaseReason의 표현과 유효 조건은 1.5.3.4에서 확정한다. 좌표 및 문자 타입은 1.5.3.5에서 확정한다. Action의 타입과 조회 API 등은 후속 논의에서 결정한다.
 
 #### 1.5.3.3 Modifier 표현 방식 — C안 (합의 완료)
 
@@ -341,8 +341,16 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 - Game / UI는 원인을 확인하여 드래그 취소 또는 완료 등 필요한 동작을 결정한다. Framework가 게임 행동을 결정하지 않는다.
 - 실제 필요가 확인되지 않은 다른 해제 원인은 선제적으로 추가하지 않는다. 구체적인 이벤트 생성 및 Focus 전환 순서는 1.5.4에서 설계한다.
 
+#### 1.5.3.5 좌표 및 Unicode 데이터 타입 — 합의 완료 (double + X/Y Struct + char32_t)
+
+- Mouse Position, Mouse Delta 및 수직·수평 Mouse Wheel 값의 자료형은 `double`을 채택한다 (C안). GLFW 입력의 정밀도를 불필요하게 낮추지 않으며, 렌더링 및 게임 좌표에 필요한 변환은 사용 측에서 수행한다.
+- 두 성분은 X/Y를 담는 단순한 공통 Struct로 표현한다 (B안). MouseButtonEvent의 Position, MouseMoveEvent의 Position / Delta, MouseWheelEvent의 Position / ScrollDelta에 재사용한다. `InputVector2`는 이름 후보이며 범용 수학 연산이나 Math Library는 추가하지 않는다.
+- 좌표계, 소수점 보존, 정상 외부 좌표 허용, 비정상 수치 무시 및 Delta 기준점 재설정 등 기존 1.2 / 1.4 정책은 유지한다.
+- TextInputEvent의 확정 문자 하나는 `char32_t`로 저장한다. Unicode 유효성 검사는 별도로 수행하며, U+10FFFF 초과 값과 surrogate 범위(U+D800~U+DFFF)는 무시한다. UTF-8 문자열 편집, 렌더링 및 완전한 IME 지원의 범위는 기존 1.3 정책을 유지한다.
+- 구체적인 타입명과 필드명, 기존 공개 API의 호환 방식 및 Signature는 후속 설계에서 확정한다. 전체 이벤트의 실제 메모리 크기와 처리 비용은 구현 단계에서 측정한다.
+
 #### 1.5.3 후속 논의 — 미확정
-- Mouse Position / Delta / Wheel 표현, Unicode Code Point 타입.
+
 - 수신 순서 유지, 조회 결과 및 참조 Lifetime.
 - 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
 
@@ -387,8 +395,8 @@ Technical Design (2 / 6 합의):
   - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
   - [x] 1.5.3.3 Modifier 표현 방식 — C안 (Bit Flag + 조회 함수, 공통 영역 저장)
   - [x] 1.5.3.4 일반·강제 Release 표현 방식 — B안 (ReleaseReason Enum 분리)
-  - [ ] **1.5.3.5 좌표 및 Unicode 데이터 타입 — 다음 논의**
-  - [ ] 1.5.3.6 이벤트 조회 API 및 Lifetime
+  - [x] 1.5.3.5 좌표 및 Unicode 데이터 타입 — double + X/Y Struct + char32_t
+  - [ ] **1.5.3.6 이벤트 조회 API 및 Lifetime — 다음 논의**
   - [ ] 1.5.3.7 최종 구조 및 Game 사용 예시
 - [ ] 1.5.4 Input Lifecycle
 - [ ] 1.5.5 Memory Management
