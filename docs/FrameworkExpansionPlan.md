@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책 합의 완료.
-- 다음 논의: **LWGF 1.5.3.3 Modifier 표현 방식**
+- 다음 논의: **LWGF 1.5.3.4 일반·강제 Release 표현 방식**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -315,11 +315,19 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 | `CursorBoundaryEvent` | Cursor 내부 여부 (Enter / Leave) |
 
 - 입력 종류별 처리 편의성과 유사 데이터 구조의 중복 감소를 우선한다. 기존 수신 순서 및 발생 당시 정보 보존 정책을 유지한다.
-- Modifier는 공통 영역으로 분리하는 방향을 검토하며, 구체적인 표현은 1.5.3.3에서 확정한다. ReleaseReason의 표현과 유효 조건, Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
+- Modifier는 1.5.3.3에서 확정한 공통 영역 표현을 사용한다. ReleaseReason의 표현과 유효 조건, Action의 타입, 좌표 및 문자 타입, 조회 API 등은 후속 논의에서 결정한다.
+
+#### 1.5.3.3 Modifier 표현 방식 — C안 (합의 완료)
+
+- Left / Right Ctrl, Shift, Alt, Super의 8개 상태를 `uint8_t` 기반 Bit Flag로 저장하고, Game에 좌우별 및 통합 조회 함수를 제공한다. Game이 직접 Bit 연산을 수행할 필요가 없도록 캡슐화한다.
+- 통합 상태는 좌우 중 하나라도 눌려 있으면 true이며 별도로 중복 저장하지 않는다.
+- 모든 InputEvent의 공통 영역에 Modifier 상태를 값으로 저장한다. 해당 입력 전환이 반영된 직후의 상태를 보존하는 기존 1.1.5 정책을 유지한다. 이후 현재 입력 상태가 변경되어도 기록된 이벤트의 Modifier 상태는 달라지지 않는다.
+- 예시 조회 함수: `IsLeftCtrl()`, `IsRightCtrl()`, `IsCtrl()`, `IsShift()`, `IsAlt()`, `IsSuper()` 등. 구체적 함수명 및 Bit 배치는 후속 API 설계에서 확정한다.
+- Bit Flag 저장값은 1바이트이며 전체 이벤트 크기는 Alignment 등을 고려하여 구현 단계에서 측정한다. Caps Lock / Num Lock 활성 상태 제공은 기존 정책대로 보류한다.
 
 #### 1.5.3 후속 논의 — 미확정
 
-- 좌우 Modifier 및 통합 조회 표현, 일반·강제 Release 구분.
+- 일반·강제 Release 구분.
 - Mouse Position / Delta / Wheel 표현, Unicode Code Point 타입.
 - 수신 순서 유지, 조회 결과 및 참조 Lifetime.
 - 실제 사용 예시와 API Signature 후보. 합의 없이 확정하지 않는다.
@@ -363,8 +371,8 @@ Technical Design (2 / 6 합의):
 - [ ] 1.5.3 Event Structure — 논의 중
   - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
   - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
-  - [ ] **1.5.3.3 Modifier 표현 방식 — 다음 논의**
-  - [ ] 1.5.3.4 일반·강제 Release 표현 방식
+  - [x] 1.5.3.3 Modifier 표현 방식 — C안 (Bit Flag + 조회 함수, 공통 영역 저장)
+  - [ ] **1.5.3.4 일반·강제 Release 표현 방식 — 다음 논의**
   - [ ] 1.5.3.5 좌표 및 Unicode 데이터 타입
   - [ ] 1.5.3.6 이벤트 조회 API 및 Lifetime
   - [ ] 1.5.3.7 최종 구조 및 Game 사용 예시
