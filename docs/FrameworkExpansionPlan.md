@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4.3 InputSystem 초기화 및 종료**
+- 다음 논의: **LWGF 1.5.4.4 Focus 전환 및 강제 해제 처리**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -479,9 +479,51 @@ Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 - Callback 수신 및 상태 처리의 책임을 분리하여 Window 없이 내부 입력 처리를 테스트할 수 있게 한다. 실제 입력 처리 접점의 접근 제어 및 테스트 방식은 1.5.4.6에서 확정한다.
 - User Pointer 및 Callback의 초기화·해제 순서와 객체 수명은 1.5.4.3, Focus 처리 순서는 1.5.4.4, Cursor Mode의 플랫폼 제어 연결은 1.5.4.5에서 결정한다.
 
+#### 1.5.4.3 InputSystem 초기화 및 종료 — B안 (합의 완료)
+
+Application의 기존 초기화 순서를 유지하면서 InputSystem 준비 및 플랫폼 연결을 추가한다.
+
+1. GLFW 초기화.
+2. Window 생성.
+3. OpenGL Context 및 GLAD 초기화.
+4. InputSystem 초기화 및 실제 초기 환경 상태 설정.
+5. Window User Pointer에 Application 주소 설정.
+6. GLFW Callback 7종 등록.
+7. Application 초기화 완료 후 Game Loop 시작.
+
+InputSystem이 입력을 수신할 준비를 마친 뒤 Callback을 등록한다.
+
+| 초기 상태 | 정책 |
+| --- | --- |
+| Keyboard / Mouse Button Down, Pressed, Released | 모두 false |
+| Modifier | 모두 비활성 |
+| Mouse Position | GLFW에서 조회한 실제 위치를 기존 좌표계로 변환 |
+| Mouse Delta / Wheel | X / Y 모두 0 |
+| Focus / Cursor Inside | 실제 Window 상태 조회 |
+| Cursor Mode | Normal |
+| Pending / Published 이벤트 | 비어 있음 |
+| Overflow / Dropped Event Count | false / 0 |
+
+- 초기 환경 상태 조회로 Press, Move, Focus Gained 등의 이벤트를 인위적으로 생성하지 않는다. 시작 시 물리적으로 눌려 있는 키나 버튼을 임의 Press로 처리하지 않는다.
+- 실제 초기 마우스 위치를 Delta 기준점으로 사용한다. Focus 또는 추적 상태가 유효하지 않으면 최초 유효 위치를 기준점으로 재설정하고 가짜 Delta를 생성하지 않는다.
+- GLFW, Window, GLAD 또는 InputSystem 초기화 실패 시 Application 초기화 실패를 반환하고 이미 확보한 Resource를 안전하게 정리한다. 초기화되지 않은 InputSystem의 조회는 기본 상태를 반환한다.
+- 초기 저장 공간 확보 실패는 초기화 실패로 처리한다. 정상 실행 중 기록 용량 부족은 기존 Overflow 정책을 유지한다. 구체적인 메모리 확보 및 실행 중 할당 실패 처리 방법은 1.5.5에서 결정한다.
+
+종료 순서:
+
+1. Game Loop 종료 및 새로운 프레임 처리 중단.
+2. GLFW Callback 등록 해제.
+3. Cursor 제어 해제 및 Window User Pointer 제거.
+4. InputSystem 정리 및 공개 이벤트 참조 무효화.
+5. Window 제거.
+6. GLFW 종료.
+
+- Application이 소유한 Resource를 RAII 원칙에 따라 정리한다. 미초기화, 일부 초기화 실패, 정상 종료 및 중복 정리 호출에서도 안전해야 한다.
+- InputSystem의 내부 데이터를 정리하기 전에 플랫폼 입력 전달을 차단한다. 이미 제거한 Window 또는 InputSystem에 접근하지 않는다.
+- 구체적인 내부 초기화·정리 함수와 플랫폼 연결 방식은 후속 설계 및 구현에서 결정한다.
+
 #### 1.5.4 후속 논의 — 미확정
 
-- 1.5.4.3 InputSystem 초기화 및 종료
 - 1.5.4.4 Focus 전환 및 강제 해제 처리
 - 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
 - 1.5.4.6 내부 입력 처리 및 테스트 접점
@@ -529,8 +571,8 @@ Technical Design (3 / 6 합의):
 - [ ] 1.5.4 Input Lifecycle — 논의 중
   - [x] 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (Pending / Published 분리)
   - [x] 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (Application + static Callback + Window User Pointer)
-  - [ ] **1.5.4.3 InputSystem 초기화 및 종료 — 다음 논의**
-  - [ ] 1.5.4.4 Focus 전환 및 강제 해제 처리
+  - [x] 1.5.4.3 InputSystem 초기화 및 종료 — B안 (실제 초기 환경 상태 조회 및 안전한 Resource 정리)
+  - [ ] **1.5.4.4 Focus 전환 및 강제 해제 처리 — 다음 논의**
   - [ ] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
   - [ ] 1.5.4.6 내부 입력 처리 및 테스트 접점
 - [ ] 1.5.5 Memory Management
