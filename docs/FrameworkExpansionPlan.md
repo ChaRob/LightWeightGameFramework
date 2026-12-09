@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4.5 Cursor Boundary 및 Mode 전환 처리**
+- 다음 논의: **LWGF 1.5.4.6 내부 입력 처리 및 테스트 접점** (Cursor Mode 적용 상태 미확인 표현의 세부 Signature 포함)
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -393,12 +393,13 @@ InputSystem 공개 API 합의:
 | Event | GetEvents() | std::span<const InputEvent> |
 | Focus | IsFocused() | bool |
 | Cursor | IsCursorInside() | bool |
-| Cursor | GetCursorMode() | CursorMode |
+| Cursor | GetCursorMode() | CursorMode (요청 상태) |
+| Cursor | GetEffectiveCursorMode() | 적용 상태 조회 (미확인 상태를 표현할 반환형은 미확정, 1.5.4.5 참조) |
 | Cursor | SetCursorMode(CursorMode) | bool |
 | Overflow | HasEventOverflow() | bool |
 | Overflow | GetDroppedEventCount() | size_t |
 
-조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태의 표현, 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
+조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태 분리는 1.5.4.5를 따른다. 적용 상태를 알 수 없는 경우의 공개 반환형은 미확정이다. 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
 
 Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 
@@ -541,9 +542,51 @@ InputSystem이 입력을 수신할 준비를 마친 뒤 Callback을 등록한다
 - 자동 일시정지, 드래그 취소 / 완료 등은 Game / UI 책임을 유지한다. Cursor Mode 이동 제한의 해제 및 복구는 1.5.4.5에서 결정한다.
 - 실제 Windows / GLFW에서 Focus 전환, 후속 Release, 누른 채 복귀하는 키 및 문자 입력을 검증한다. Window 없는 내부 상태 테스트에서도 강제 해제 순서, Modifier, 중복 방지 및 Overflow를 검증한다.
 
+#### 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — 주요 정책 합의 완료 (Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안)
+
+Cursor Boundary:
+
+- Focus 상태와 Cursor 내부 여부를 독립적으로 관리하며, 실제 Enter / Leave 전환만 CursorBoundaryEvent로 기록한다. 동일 상태의 중복 Callback은 무시한다.
+- Window 이탈만으로 Key / Mouse Button을 강제 해제하지 않는다. Focus가 유지되는 동안 플랫폼에서 전달하는 외부 Move / Release를 처리하고 유효한 외부 좌표를 제한하지 않는다.
+- 추적이 단절된 경우 재진입 시 Delta 기준점을 재설정한다. 재진입만으로 임의 Press를 생성하지 않는다. Focus가 없으면 1.5.4.4 정책을 우선한다. Windows에서 외부 드래그 및 Release 전달을 검증한다.
+
+Cursor Mode:
+
+- Normal / Hidden / Confined / Disabled의 기존 1.4.2 지원 범위를 유지한다. 기본값은 Normal이며 ESC 자동 해제는 Game 책임이다.
+- Game에서 요청한 Mode(Requested)와 Framework가 확인한 적용 상태(Effective)를 분리한다. GetCursorMode()는 Requested Mode를 반환하고, GetEffectiveCursorMode()를 별도 조회 API로 제공한다. 두 조회는 프레임 입력 Snapshot과 달리 현재 제어 상태를 반환한다.
+- SetCursorMode()는 Focus가 있을 때 즉시 플랫폼에 적용한다. Focus가 없는 동안에는 유효한 요청만 수락하여 Requested Mode를 갱신하고 실제 적용은 Focus 복구 이후 수행한다. 이때 true는 요청 수락을 의미하며 미래 적용 성공을 보장하지 않는다.
+- Focus 상실 시 Requested Mode를 보존하고 일시적으로 Normal을 적용한다. 복구 시 최신 Requested Mode를 다시 적용한다. 내부 제어 판단에는 Published Focus가 아닌 실제 수신한 Focus 상태를 사용한다.
+- 이미 해당 Mode가 정상적으로 적용된 경우 불필요한 재적용 및 Delta 기준점 초기화를 하지 않는다. 적용 상태가 미확인 또는 요청과 다른 경우에는 동일 요청이라는 이유만으로 복구 시도를 생략하지 않는다.
+
+좌표 및 프레임 일관성:
+
+- Disabled에서는 GLFW가 제공하는 가상 좌표를 기존 좌측 하단 원점 좌표계로 변환해 사용한다. Window 크기로 제한하지 않으며 물리적인 화면 커서 위치나 UI Hit Test 좌표와 동일하게 취급하지 않는다.
+- Mode 전환 및 Focus 복구에 따른 인위적인 좌표 변화는 사용자 Move 이벤트 및 Delta 누적에서 제외한다. 새로운 유효 좌표로 기준점을 재설정하고 기존 정상 이동량 및 이벤트는 보존한다.
+- Mode 변경 중 발생한 Callback은 Pending / Published 정책을 따른다. 이미 공개된 입력 Snapshot 및 이벤트는 변경하지 않는다. 동기 Callback과 지연된 플랫폼 좌표 변화의 구체적 구분 및 기준점 재설정 시점은 실제 Windows / GLFW 동작을 검증하여 구현한다.
+
+플랫폼 제어 연결:
+
+- InputSystem은 플랫폼 독립적인 함수 포인터와 비소유 Context Pointer로 Cursor Mode 적용을 요청한다 (B안). Application이 Context로 연결되며 LWGF Mode를 GLFW 값으로 변환하고 실제 glfwSetInputMode 호출 및 오류 확인을 담당한다.
+- InputSystem은 GLFW나 Application의 구체적 타입에 직접 의존하지 않는다. 별도 Adapter / 가상 Interface / Singleton은 추가하지 않는다. 테스트에서는 동일 접점에 테스트용 함수를 연결할 수 있다.
+- Context 및 함수 연결은 Application의 생명주기와 일치해야 하며 종료 / 초기화 실패 시 안전하게 해제한다. 구체적 내부 Signature 및 접근 제어는 1.5.4.6에서 결정한다.
+
+실패 처리:
+
+| 상황 | 정책 |
+| --- | --- |
+| 유효한 요청 및 즉시 적용 성공 | true, 요청 / 적용 상태 갱신 |
+| Focus가 없는 동안 유효한 요청 수락 | true, 요청 상태만 갱신 |
+| 잘못된 Enum / 초기화되지 않음 / 확인된 미지원 모드 | false, 기존 요청 상태 유지 |
+| 직접 플랫폼 적용 실패 | false, 기존 요청 상태 유지 및 기존 Mode 복구 시도 |
+| Focus 복구 시 적용 실패 | 오류 진단, Normal 복구 시도, 요청 상태 보존 |
+| 적용 또는 복구 결과 확인 불가 | 성공으로 간주하지 않고 적용 상태 미확인으로 관리 |
+
+- glfwSetInputMode의 반환값만으로 성공을 판단할 수 없으므로 GLFW 오류 및 가능한 적용 상태 확인을 활용한다. GLFW 설정값 조회만으로 실제 OS의 물리적 커서 제한 성공까지 보장하지 않는다.
+- 적용 상태 미확인을 공개 API에서 나타내는 구체적인 반환형은 아직 합의하지 않았다. GetEffectiveCursorMode()의 이름과 역할은 합의하되 반환형은 1.5.4.6 논의에서 함께 확정한다.
+- 실패 및 복구 경로에서도 Published 입력 데이터의 Lifetime을 유지하고 가짜 Delta를 방지한다. 실제 Windows에서 Mode 변경, Focus 전환, 외부 드래그, 가상 좌표, 적용 실패 및 복구 경로를 검증한다.
+
 #### 1.5.4 후속 논의 — 미확정
 
-- 1.5.4.5 Cursor Boundary 및 Mode 전환 처리
 - 1.5.4.6 내부 입력 처리 및 테스트 접점
 
 ### 1.5.5 Memory Management — 미확정
@@ -591,8 +634,8 @@ Technical Design (3 / 6 합의):
   - [x] 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (Application + static Callback + Window User Pointer)
   - [x] 1.5.4.3 InputSystem 초기화 및 종료 — B안 (실제 초기 환경 상태 조회 및 안전한 Resource 정리)
   - [x] 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (InputSystem 직접 해제 + 신규 Press부터 복구)
-  - [ ] **1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — 다음 논의**
-  - [ ] 1.5.4.6 내부 입력 처리 및 테스트 접점
+  - [x] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안 (주요 정책 합의; 적용 상태 미확인 반환형은 후속 확정)
+  - [ ] **1.5.4.6 내부 입력 처리 및 테스트 접점 — 다음 논의** (적용 상태 미확인 반환형 포함)
 - [ ] 1.5.5 Memory Management
 - [ ] 1.5.6 완료 기준 및 검증 방법
 
