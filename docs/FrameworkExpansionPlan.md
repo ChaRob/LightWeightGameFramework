@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
-- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure 합의 완료.
-- 다음 논의: **LWGF 1.5.4.6 내부 입력 처리 및 테스트 접점** (Cursor Mode 적용 상태 미확인 표현의 세부 Signature 포함)
+- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle 합의 완료.
+- 다음 논의: **LWGF 1.5.5 Memory Management**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -394,12 +394,12 @@ InputSystem 공개 API 합의:
 | Focus | IsFocused() | bool |
 | Cursor | IsCursorInside() | bool |
 | Cursor | GetCursorMode() | CursorMode (요청 상태) |
-| Cursor | GetEffectiveCursorMode() | 적용 상태 조회 (미확인 상태를 표현할 반환형은 미확정, 1.5.4.5 참조) |
+| Cursor | GetEffectiveCursorMode() | std::optional<CursorMode> |
 | Cursor | SetCursorMode(CursorMode) | bool |
 | Overflow | HasEventOverflow() | bool |
 | Overflow | GetDroppedEventCount() | size_t |
 
-조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태 분리는 1.5.4.5를 따른다. 적용 상태를 알 수 없는 경우의 공개 반환형은 미확정이다. 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
+조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태 분리는 1.5.4.5를 따른다. 적용 상태를 알 수 없는 경우 GetEffectiveCursorMode()는 std::nullopt를 반환한다 (1.5.4.6). 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
 
 Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 
@@ -448,7 +448,7 @@ Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 
 위 예시는 개별 기능의 API 사용법을 설명한다. 실제 Game / UI Routing, 이벤트 소비, 드래그 정책 및 Overflow 발생 시 불완전한 기록에 대한 대응은 기존 책임 경계를 유지한다. 프레임 누적 Delta에는 Mouse Button Press 이전의 이동도 포함될 수 있으므로 순서가 중요한 드래그는 개별 이벤트를 사용한다. TextBox와 Camera는 이후 별도 설계 대상이다.
 
-### 1.5.4 Input Lifecycle — 논의 중
+### 1.5.4 Input Lifecycle — 합의 완료
 
 #### 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (합의 완료)
 
@@ -542,7 +542,7 @@ InputSystem이 입력을 수신할 준비를 마친 뒤 Callback을 등록한다
 - 자동 일시정지, 드래그 취소 / 완료 등은 Game / UI 책임을 유지한다. Cursor Mode 이동 제한의 해제 및 복구는 1.5.4.5에서 결정한다.
 - 실제 Windows / GLFW에서 Focus 전환, 후속 Release, 누른 채 복귀하는 키 및 문자 입력을 검증한다. Window 없는 내부 상태 테스트에서도 강제 해제 순서, Modifier, 중복 방지 및 Overflow를 검증한다.
 
-#### 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — 주요 정책 합의 완료 (Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안)
+#### 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — 합의 완료 (Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안)
 
 Cursor Boundary:
 
@@ -582,14 +582,21 @@ Cursor Mode:
 | 적용 또는 복구 결과 확인 불가 | 성공으로 간주하지 않고 적용 상태 미확인으로 관리 |
 
 - glfwSetInputMode의 반환값만으로 성공을 판단할 수 없으므로 GLFW 오류 및 가능한 적용 상태 확인을 활용한다. GLFW 설정값 조회만으로 실제 OS의 물리적 커서 제한 성공까지 보장하지 않는다.
-- 적용 상태 미확인을 공개 API에서 나타내는 구체적인 반환형은 아직 합의하지 않았다. GetEffectiveCursorMode()의 이름과 역할은 합의하되 반환형은 1.5.4.6 논의에서 함께 확정한다.
+- GetEffectiveCursorMode()의 반환형은 1.5.4.6에서 확정한 std::optional<CursorMode>이며, 적용 상태 미확인은 std::nullopt로 표현한다.
 - 실패 및 복구 경로에서도 Published 입력 데이터의 Lifetime을 유지하고 가짜 Delta를 방지한다. 실제 Windows에서 Mode 변경, Focus 전환, 외부 드래그, 가상 좌표, 적용 실패 및 복구 경로를 검증한다.
 
-#### 1.5.4 후속 논의 — 미확정
+#### 1.5.4.6 내부 입력 처리 및 테스트 접점 — B안 조합 (합의 완료)
 
-- 1.5.4.6 내부 입력 처리 및 테스트 접점
+- 내부 입력 처리, 초기화 / 종료, 프레임 확정 및 플랫폼 제어 연결 함수는 private으로 유지한다. Application에 friend class 접근을 허용하여 기존 소유 및 생명주기 책임에 필요한 내부 처리를 호출하도록 한다.
+- Game에는 기존 합의한 조회 및 Cursor 제어 API만 제공하며 임의 입력 주입을 위한 public API를 추가하지 않는다. friend의 전체 private 접근 권한은 Framework 내부의 정해진 책임 범위에서 사용한다.
+- friend class InputSystemTestAccess를 선언하고 해당 접근 클래스의 정의는 테스트 코드에만 둔다. 별도 Window / GLFW / OpenGL 초기화 없이 실제 InputSystem 내부 입력 처리 경로에 테스트 입력을 전달하고 프레임 확정 후 공개 API 결과를 검증한다. 별도 Mock Framework 및 범용 입력 공급자 Interface는 도입하지 않는다.
+- Cursor Mode의 플랫폼 제어 테스트는 1.5.4.5의 함수 포인터와 비소유 Context Pointer 접점에 테스트용 함수를 연결해 성공, 실패 및 복구를 재현한다.
+- 같은 프레임의 Press / Release, 수신 순서, Modifier, Focus 강제 해제, 프레임 외 입력 보존 및 Overflow 등을 내부 자동 테스트 대상으로 삼는다. 실제 Windows / GLFW Callback, Cursor 제한 및 IME 동작은 별도 실제 환경 검증으로 구분한다. Release에서도 검증이 수행되도록 assert에만 의존하지 않는다. 구체적 테스트 목록 및 완료 기준은 1.5.6에서 확정한다.
+- 공개 조회 함수는 `std::optional<CursorMode> GetEffectiveCursorMode() const`를 채택한다. 확인 가능한 플랫폼 적용 상태는 해당 CursorMode 값으로, 확인 불가 상태는 std::nullopt로 표현한다. 물리적 OS 제어 성공을 무조건 보장하는 값은 아니다.
+- CursorMode에는 실제 설정 가능한 Normal / Hidden / Confined / Disabled 네 값만 유지한다. Unknown을 설정용 Enum에 추가하지 않는다. 기존 Requested Mode 조회 및 SetCursorMode의 성공 / 실패 정책은 유지한다.
+- 구체적인 비공개 함수명과 플랫폼 연결 함수 Signature는 구현 시 기존 책임 경계 및 오류 처리 정책을 유지하여 정한다. 본 합의는 실제 코드 구현 또는 테스트 완료를 의미하지 않는다.
 
-### 1.5.5 Memory Management — 미확정
+### 1.5.5 Memory Management — 다음 논의 (미확정)
 
 기본 용량, 최대 용량, 동적 확장 및 재사용, 메모리 할당 실패, Overflow 이후 상태 정상화와 진단을 설계한다. 수치는 예시가 아닌 실제 설계 결정 및 측정에 따라 확정한다.
 
@@ -617,7 +624,7 @@ Requirement / Policy:
 - [x] 1.3 Unicode 문자 입력 초기 범위
 - [x] 1.4 공통 예외 정책 (1.4.1~1.4.4)
 
-Technical Design (3 / 6 합의):
+Technical Design (4 / 6 합의):
 
 - [x] 1.5.1 Architecture — B안
 - [x] 1.5.2 Public API 접근 정책 — B안
@@ -629,14 +636,14 @@ Technical Design (3 / 6 합의):
   - [x] 1.5.3.5 좌표 및 Unicode 데이터 타입 — double + X/Y Struct + char32_t
   - [x] 1.5.3.6 이벤트 조회 API 및 Lifetime — span + 프레임 한정 Lifetime + GetIf
   - [x] 1.5.3.7 최종 구조 및 Game 사용 예시
-- [ ] 1.5.4 Input Lifecycle — 논의 중
+- [x] 1.5.4 Input Lifecycle — 합의 완료
   - [x] 1.5.4.1 프레임 경계 및 입력 수집 방식 — B안 (Pending / Published 분리)
   - [x] 1.5.4.2 GLFW Callback 등록 및 책임 분리 — B안 (Application + static Callback + Window User Pointer)
   - [x] 1.5.4.3 InputSystem 초기화 및 종료 — B안 (실제 초기 환경 상태 조회 및 안전한 Resource 정리)
   - [x] 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (InputSystem 직접 해제 + 신규 Press부터 복구)
-  - [x] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안 (주요 정책 합의; 적용 상태 미확인 반환형은 후속 확정)
-  - [ ] **1.5.4.6 내부 입력 처리 및 테스트 접점 — 다음 논의** (적용 상태 미확인 반환형 포함)
-- [ ] 1.5.5 Memory Management
+  - [x] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안
+  - [x] 1.5.4.6 내부 입력 처리 및 테스트 접점 — B안 조합 (private + friend, 테스트 접근 클래스, std::optional)
+- [ ] **1.5.5 Memory Management — 다음 논의**
 - [ ] 1.5.6 완료 기준 및 검증 방법
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
