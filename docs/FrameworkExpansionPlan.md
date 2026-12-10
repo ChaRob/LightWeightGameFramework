@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
-- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle, Memory Management 합의 완료.
-- 다음 논의: **LWGF 1.5.6.4 성능 측정 및 최종 완료 기준**
+- 상태: LWGF 1. Input System의 Product Goal / Requirement / Policy / Technical Design 전체 설계 합의 완료. 구현 및 검증은 미수행.
+- 다음 단계: **설계 PR 최종 검토 및 병합 후 별도 feature 브랜치에서 Input System 구현 시작**. LWGF 2~6은 후속 설계 대상이다.
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -674,7 +674,7 @@ Cursor Mode:
 
 Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크기와 성능은 1.5.6의 검증 및 구현 결과를 통해 확인한다.
 
-### 1.5.6 완료 기준 및 검증 방법 — 논의 중
+### 1.5.6 완료 기준 및 검증 방법 — 합의 완료
 
 #### 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest, 합의 완료)
 
@@ -768,9 +768,53 @@ Manual Test 사용 방식:
 - Steam 등 실제 환경 제약으로 검증하지 못한 항목은 미검증 및 사유로 기록하고 통과로 간주하지 않는다.
 - LWGF 검증 대상 커밋, MazeRunner 변경 전후 검증 결과, 필요한 Game 변경 및 API 전환 안내를 기록한다. Framework 변경과 Game 변경은 별도 브랜치 / PR로 관리한다. 이번 문서 PR은 실제 Submodule 갱신 또는 Game 코드 변경을 하지 않는다.
 
-#### 1.5.6 후속 논의 — 미확정
+#### 1.5.6.4 성능 측정 및 최종 완료 기준 — 측정 B안 + 합격 판단 C안 (합의 완료)
 
-- 1.5.6.4 성능 측정 및 최종 완료 기준
+성능 측정:
+
+- Goals.md의 측정 원칙을 유지한다. Windows 작업 관리자 / Performance Monitor 등 외부 도구와 최소한의 테스트용 내부 측정을 병행한다 (B안). 자체 Profiler / Logger System이나 성능 측정 전용 공개 API는 추가하지 않는다.
+- 기존 안정 버전과 변경 버전을 동일한 작업 조건에서 비교한다. 실제 측정 대상 커밋, PC / OS / 장치, 빌드 설정, Window 크기, VSync / FPS 제한, 백그라운드 부하, 측정 도구 및 단위를 기록한다. Release를 성능 측정 기준으로 삼고 기능은 Debug / Release 모두 검증한다. 상세 이벤트 Log는 성능 측정 중 비활성화한다.
+- 초기 측정 조건은 시나리오당 60초 / 3회 반복을 권장한다. Startup 및 파일 크기는 별도로 측정하며, 반복 결과의 편차에 따라 측정 시간을 조절하고 이유를 기록한다. 비교 전후 동일 조건을 적용한다.
+- 측정 항목: Idle / Runtime RAM 및 CPU, GPU, Startup Time, 평균 FPS, Frame Time (Average / P95 / P99 / Max), 실행 파일 및 필수 배포 파일 크기. RAM 지표 종류와 CPU / GPU 측정 범위 등은 동일하게 유지한다. VSync 등으로 차이가 가려지는 경우 같은 조건의 제한 해제 측정을 별도로 수행할 수 있다.
+- Input System 내부 확인: sizeof(InputEvent), sizeof(InputFrameState), sizeof(InputSystem), 두 vector의 실제 Capacity, 확장 횟수, 최대 수신 이벤트 개수, Overflow 및 누락 횟수. 테스트 전용 접점을 사용하며 배포 Game에 상세 측정 기능을 강제하지 않는다.
+
+| 시나리오 | 측정 및 검증 대상 |
+| --- | --- |
+| Idle | Window 실행 후 입력 없이 유지 |
+| Normal Input | 일반적인 Keyboard / Mouse 조작 |
+| Heavy Input | 지속 Mouse Move 및 복수 입력 |
+| Frame Delay / Overflow | 입력량 증가, 프레임 지연, 확장 및 기록 실패 처리 |
+| Recovery | 동일 부하 반복 시 확보한 공간 재사용 및 지속적인 메모리 증가 여부 |
+| Real Gameplay | MazeRunner 기존 Endless Mode 실제 플레이 |
+
+- 기존 버전에 없는 Overflow 등은 신규 기능 단독 검증으로 구분하며 기존 버전의 미지원 기능을 동일하게 측정했다고 간주하지 않는다.
+- 성능 합격 판단은 실제 변화량과 원인 기반으로 수행한다 (C안). 근거 없는 절대 RAM / FPS 기준이나 상대 성능 저하 비율을 미리 고정하지 않는다. 의미 있는 저하가 확인되면 원인 및 영향, 수정 또는 수용 이유를 기록하고 검토한다.
+- 초기화 이후 입력이 없는 프레임 및 확보한 용량 내 이벤트 저장에 InputSystem 자체의 반복 Heap Allocation이 없어야 한다. 두 버퍼가 동일 부하에 필요한 용량을 확보한 이후 동일 부하 반복 시 불필요한 재할당 및 지속적인 메모리 증가가 없어야 한다. Capacity 유지 정책에 따라 입력 감소 직후 RAM 감소를 요구하지 않는다.
+- 최대 이벤트 개수 제한, Overflow 후 상태 갱신 / 복구, 종료 시 소유 Resource 해제를 검증한다. 실제 Heap 사용량과 Capacity 요청량은 구분한다.
+- 변경 전후 측정값, 조건, 편차 및 원인 분석을 GitHub 문서로 남긴다. 기록 위치 후보는 docs/Performance/InputSystem.md이며 세부 파일명은 구현 단계에서 결정한다. 실제 측정 전 수치를 결과로 기록하지 않는다.
+
+Input System 최종 완료 기준 (Definition of Done):
+
+- [ ] Keyboard / Mouse Button 상태 조회, 7종 입력 이벤트 및 순서, Modifier / Repeat / Unicode 확정 문자, Mouse Position / Delta / Wheel, Focus / Cursor Boundary / Cursor Mode, Overflow 및 메모리 할당 실패 정책을 구현하고 검증한다.
+- [ ] Application / InputSystem 책임 분리, Pending / Published Snapshot, Event Buffer swap / 재사용, 기본 256개 / 최대 4,096개 및 확장 정책, 공개 API / Lifetime을 준수한다. 불필요한 외부 의존성, 추상화 및 Game 전용 로직을 추가하지 않는다.
+- [ ] Debug / Release 빌드, 필수 CTest 전체, 독립 Manual Test, 기존 SampleGame 회귀, MazeRunner Endless Mode 회귀 및 실제 사용성을 검증한다 (1.5.6.1~1.5.6.3).
+- [ ] 변경 전후 성능 측정 및 내부 메모리 확인 결과를 기록한다. 의미 있는 저하의 원인을 분석하고 수용 여부를 검토한다. 반복 할당, 누수 및 복구 문제를 검증한다.
+- [ ] 테스트 실행 파일을 Framework / Game Release 배포에서 제외한다. 신규 API 사용법, 입력 의미 변경, 기존 중복 API의 향후 제거 가능성 및 대체 경로를 문서화한다.
+- [ ] 필수 검증 실패를 해결하고 재검증한다. 장치 / OS / Steam 환경 제약 등으로 수행하지 못한 항목은 미검증 사유 및 후속 확인 필요성을 기록하며 통과로 간주하지 않는다. 필수 항목의 미검증 상태에서는 전체 검증 완료를 선언하지 않는다. 한글 확정 문자 수신 문제는 기존 1.3 정책에 따라 최소 IME 선행 필요성을 검토한다.
+
+위 체크리스트는 구현 및 검증용이며 설계 합의 완료와 구분한다.
+
+구현 진행 순서 (권장, 실제 PR 분할은 구현 시 결정):
+
+1. InputSystem 기본 구조 및 상태 관리, Key / Mouse Button, 기존 API 위임.
+2. Event System 및 Frame Lifecycle (Payload, Modifier, Pending / Published, Event Buffer).
+3. 확장 입력 (Wheel, Delta, Unicode, 8개 Mouse Button).
+4. Focus / Cursor Boundary / Cursor Mode 및 강제 해제.
+5. Memory Management / 오류 처리 통합 검증.
+6. Unit / Manual Test 및 SampleGame 회귀, 성능 측정, 사용 문서 및 배포 검증.
+7. MazeRunner 별도 브랜치에서 Submodule 갱신 및 회귀 검증.
+
+각 단계는 빌드 및 검증 가능한 범위로 나눈다. 자동 테스트는 각 기능과 함께 작성하며 메모리 정책은 Event Buffer 구현 시점부터 적용한다. 단계 구분 때문에 이미 합의된 Lifecycle / Focus 정책을 위반하는 중간 구현을 배포하지 않는다. 구현 전 기존 안정 버전의 측정 기준을 확보한다. 문서 PR 병합 이후 별도 feature 브랜치 / PR로 진행하고 main 직접 변경 및 Release는 별도 판단한다.
 
 ## 5. 공통 완료 기준 및 검증 방향
 
@@ -792,7 +836,7 @@ Requirement / Policy:
 - [x] 1.3 Unicode 문자 입력 초기 범위
 - [x] 1.4 공통 예외 정책 (1.4.1~1.4.4)
 
-Technical Design (5 / 6 합의):
+Technical Design (6 / 6 합의 완료):
 
 - [x] 1.5.1 Architecture — B안
 - [x] 1.5.2 Public API 접근 정책 — B안 (전환 호환성 유지, 향후 중복 API 정리 및 대체 경로 안내)
@@ -817,17 +861,19 @@ Technical Design (5 / 6 합의):
   - [x] 1.5.5.3 동적 확장 및 용량 관리 — C안 조합 (2배 확장 + 종료까지 유지)
   - [x] 1.5.5.4 메모리 할당 실패 및 Overflow 처리 — C/B/C안 (수집 구간 기록 중단 + 내부 원인 + 진단 반복 제한)
   - [x] 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — B안 (DigitalInputState + std::array + InputFrameState 값 복사)
-- [ ] 1.5.6 완료 기준 및 검증 방법 — 논의 중
+- [x] 1.5.6 완료 기준 및 검증 방법 — 합의 완료
   - [x] 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest)
   - [x] 1.5.6.2 Manual Test 및 플랫폼 연동 검증 — 콘솔 메뉴 + Log, Unit / Manual 분리, 선택 빌드 및 배포 제외
   - [x] 1.5.6.3 MazeRunner 적용 및 회귀 검증 — B안 (호환성 검증 후 필요한 부분만 개선, 향후 API 전환 안내)
-  - [ ] **1.5.6.4 성능 측정 및 최종 완료 기준 — 다음 논의**
+  - [x] 1.5.6.4 성능 측정 및 최종 완료 기준 — B/C안 (외부 도구 + 최소 내부 측정, 결과 / 원인 기반 판단)
+
+Input System의 전체 설계 논의는 완료되었다. 구현 / 검증 진행 상황은 별도의 feature PR 및 1.5.6.4의 완료 체크리스트로 관리한다.
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
 
 ## 7. GitHub 및 논의 방식
 
-기존 브랜치 정책: feature/* → develop → main → Tag / GitHub Release. 기획은 docs/framework-expansion-plan 브랜치의 develop 대상 Draft PR에 누적한다. 설계가 완료되기 전에는 Merge하거나 실제 구현을 시작하지 않는다. 후속 기능 구현은 별도 feature 브랜치에서 진행한다.
+기존 브랜치 정책: feature/* → develop → main → Tag / GitHub Release. 기획은 docs/framework-expansion-plan 브랜치의 develop 대상 PR에 누적한다. Input System 설계 합의가 완료되었으므로 최종 검토 후 해당 PR을 develop에 병합할 수 있다. 후속 기능 구현은 병합된 develop에서 분기한 별도 feature 브랜치에서 진행한다.
 
 - 각 단계의 Product Goal / Requirement / Policy / Technical Design을 분리한다.
 - 이미 합의한 정책을 이유 없이 반복 논의하지 않는다. 기술적 제약, 충돌 또는 누락이 발견되면 근거를 들어 재검토한다.
