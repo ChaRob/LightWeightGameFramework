@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
-- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle 합의 완료.
-- 다음 논의: **LWGF 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토**
+- 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle, Memory Management 합의 완료.
+- 다음 논의: **LWGF 1.5.6 완료 기준 및 검증 방법**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -596,7 +596,7 @@ Cursor Mode:
 - CursorMode에는 실제 설정 가능한 Normal / Hidden / Confined / Disabled 네 값만 유지한다. Unknown을 설정용 Enum에 추가하지 않는다. 기존 Requested Mode 조회 및 SetCursorMode의 성공 / 실패 정책은 유지한다.
 - 구체적인 비공개 함수명과 플랫폼 연결 함수 Signature는 구현 시 기존 책임 경계 및 오류 처리 정책을 유지하여 정한다. 본 합의는 실제 코드 구현 또는 테스트 완료를 의미하지 않는다.
 
-### 1.5.5 Memory Management — 논의 중
+### 1.5.5 Memory Management — 합의 완료
 
 #### 1.5.5.1 이벤트 저장 자료구조 및 메모리 재사용 — C안 (합의 완료)
 
@@ -652,13 +652,28 @@ Cursor Mode:
 - 별도 Logger System을 도입하지 않고 표준 오류 출력을 사용하며, 할당 실패 진단 자체에서도 불필요한 동적 할당을 피한다. 진단이 상태 갱신 및 기존 기록 보존을 방해하지 않아야 한다.
 - 내부 테스트에서는 작은 최대 용량 및 제어 가능한 할당 실패를 통해 최초 누락 이후 기록 중단, 입력 상태 유지, 기존 순서 보존, 누락 횟수, 다음 구간 복구를 검증한다. 구체적 실패 재현 방법 및 검증 기준은 1.5.6 / 구현 단계에서 확정한다. Game / UI는 Overflow된 이벤트 기록을 완전한 입력 이력으로 취급하지 않는다.
 
-#### 1.5.5 후속 논의 — 미확정
+#### 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — B안 (합의 완료)
 
-- 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토
+- Keyboard Key 및 Mouse Button의 개별 상태는 DigitalInputState Struct의 bool down / pressed / released로 독립적으로 저장한다. 기존 Current / Previous 비교만으로 전환을 추론하지 않는다. 같은 수집 구간에 Press와 Release가 모두 발생하면 두 전환 상태가 동시에 true일 수 있다.
+- Keyboard 및 Mouse Button 상태는 각각 지원 입력 개수에 해당하는 std::array<DigitalInputState, N>으로 관리한다. 입력 Enum의 Count 및 지원 범위를 기준으로 배열 크기를 정하고 인덱스 접근 전에 유효성을 검사한다. 별도 Bit Flag 압축이나 동적 할당은 도입하지 않는다.
+- InputFrameState (내부 이름 후보)에는 Keyboard / Mouse Button 배열, ModifierState, Mouse Position / Delta / Wheel, Focus, Cursor Inside, EventOverflowReason 및 Dropped Event Count를 포함한다.
+- InputSystem은 Pending / Published InputFrameState를 각각 보유하고, 별도의 두 std::vector<InputEvent>를 이벤트 저장 영역으로 유지한다.
+- 프레임 확정 시 고정 크기의 입력 상태는 값 복사하고 이벤트 저장 공간은 1.5.5.1의 swap 방식으로 교환한다. Published 상태 및 이벤트의 수집 구간은 일치해야 한다. 공개 상태를 다음 BeginFrame까지 변경하지 않는다.
+- 공개 이후 새 Pending 수집 구간을 준비할 때 Down, Mouse Position, Modifier, Focus, Cursor Inside는 유지한다. Pressed / Released, Mouse Delta / Wheel, Overflow Reason 및 Dropped Event Count만 초기화한다. Modifier는 좌우 Keyboard Down 상태와 일관되게 관리한다.
+- Requested / Effective Cursor Mode, Delta 기준점 및 추적 유효 여부, 플랫폼 제어 함수 / Context Pointer, 초기화 및 진단 상태는 공개 프레임 Snapshot과 분리된 내부 제어 상태로 관리한다. Cursor Mode의 즉시 조회 / 적용 정책은 1.5.4.5를 유지한다.
+- 이벤트 기록 실패에도 고정 입력 상태 갱신을 계속한다. 상태 갱신 및 프레임 확정에 추가 Heap Allocation을 요구하지 않는 방향으로 구현한다.
+- 고정 상태의 단순성과 가독성을 우선하고 추가적인 메모리 압축 및 커스텀 Allocator / Memory Pool은 도입하지 않는다. 실제 sizeof(InputEvent), sizeof(InputFrameState), vector Capacity, 메모리 및 프레임 비용은 구현 후 측정한다. 1.5.5.2의 초기 256개 / 최대 4,096개 및 향후 게임별 설정 확장 방침은 유지한다.
 
-합의한 기본값은 구현 후 실제 측정으로 검증하고, 남은 용량 관리 및 오류 처리 정책은 후속 논의에서 확정한다.
+프레임 확정 예시 (설계 설명이며 실제 구현 코드가 아님):
 
-### 1.5.6 완료 기준 및 검증 방법 — 미확정
+    m_publishedState = m_pendingState;
+    m_pendingEvents.swap(m_publishedEvents);
+    m_pendingEvents.clear();
+    // Pending의 프레임 한정 상태만 초기화하고 지속 상태 유지.
+
+Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크기와 성능은 1.5.6의 검증 및 구현 결과를 통해 확인한다.
+
+### 1.5.6 완료 기준 및 검증 방법 — 다음 논의 (미확정)
 
 아래 공통 검증 방향을 바탕으로 자동화 가능 항목, SampleGame 수동 항목, 실제 MazeRunner 회귀, 성능 측정 조건을 구체적으로 확정한다.
 
@@ -682,7 +697,7 @@ Requirement / Policy:
 - [x] 1.3 Unicode 문자 입력 초기 범위
 - [x] 1.4 공통 예외 정책 (1.4.1~1.4.4)
 
-Technical Design (4 / 6 합의):
+Technical Design (5 / 6 합의):
 
 - [x] 1.5.1 Architecture — B안
 - [x] 1.5.2 Public API 접근 정책 — B안
@@ -701,13 +716,13 @@ Technical Design (4 / 6 합의):
   - [x] 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (InputSystem 직접 해제 + 신규 Press부터 복구)
   - [x] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안
   - [x] 1.5.4.6 내부 입력 처리 및 테스트 접점 — B안 조합 (private + friend, 테스트 접근 클래스, std::optional)
-- [ ] 1.5.5 Memory Management — 논의 중
+- [x] 1.5.5 Memory Management — 합의 완료
   - [x] 1.5.5.1 이벤트 저장 자료구조 및 메모리 재사용 — C안 (vector + swap)
   - [x] 1.5.5.2 기본 용량 및 최대 용량 — 용량 C안 (256 / 4,096) + 설정 A안 (내부 기본 상수, 향후 게임별 설정 확장)
   - [x] 1.5.5.3 동적 확장 및 용량 관리 — C안 조합 (2배 확장 + 종료까지 유지)
   - [x] 1.5.5.4 메모리 할당 실패 및 Overflow 처리 — C/B/C안 (수집 구간 기록 중단 + 내부 원인 + 진단 반복 제한)
-  - [ ] **1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — 다음 논의**
-- [ ] 1.5.6 완료 기준 및 검증 방법
+  - [x] 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — B안 (DigitalInputState + std::array + InputFrameState 값 복사)
+- [ ] **1.5.6 완료 기준 및 검증 방법 — 다음 논의**
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
 
