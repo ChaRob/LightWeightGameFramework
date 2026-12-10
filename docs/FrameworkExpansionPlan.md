@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle, Memory Management 합의 완료.
-- 다음 논의: **LWGF 1.5.6.2 SampleGame 검증**
+- 다음 논의: **LWGF 1.5.6.3 MazeRunner 적용 및 회귀 검증**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -679,8 +679,8 @@ Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크
 
 - C++ 테스트 코드를 직접 작성하고 CMake / CTest로 실행한다. 초기 범위에서는 GoogleTest, Catch2 및 별도 테스트 / Mock Framework를 추가하지 않는다.
 - 테스트 실행 파일은 Game / SampleGame 배포 실행 파일과 분리한다. 1.5.4.6의 InputSystemTestAccess를 이용하여 실제 내부 입력 처리 경로에 결정적인 입력 순서를 전달하고 프레임 확정 후 공개 API 결과를 검증한다. GLFW Window, OpenGL Context 또는 실제 사용자 입력 없이 실행 가능해야 한다.
-- 플랫폼 제어 성공 / 실패 / 복구는 기존 함수 포인터 및 Context Pointer 접점에 테스트용 함수를 연결하여 검증한다. 실제 OS 입력 전달 및 Cursor 제한, Windows IME는 SampleGame 검증으로 구분한다.
-- 테스트 프로젝트 구성 후보: tests/CMakeLists.txt, tests/InputSystemTests.cpp, tests/InputSystemTestAccess.h. 정확한 파일명 및 테스트 실행 단위는 구현 단계에서 결정한다.
+- 플랫폼 제어 성공 / 실패 / 복구는 기존 함수 포인터 및 Context Pointer 접점에 테스트용 함수를 연결하여 검증한다. 실제 OS 입력 전달 및 Cursor 제한, Windows IME 확정 문자 수신은 1.5.6.2 Manual Test 및 플랫폼 연동 검증으로 구분한다.
+- 테스트 프로젝트는 tests/CMakeLists.txt 아래 tests/Unit/ 및 tests/Manual/로 구분한다 (1.5.6.2). 자동 테스트 파일 후보는 tests/Unit/InputSystemTests.cpp, tests/Unit/InputSystemTestAccess.h이다. 정확한 파일명 및 테스트 실행 단위는 구현 단계에서 결정한다.
 
 필수 자동 검증 범위:
 
@@ -702,9 +702,46 @@ Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크
 - 실제 CMake 빌드 디렉터리에 맞춰 CTest를 실행한다. 예: `ctest --test-dir build -C Debug --output-on-failure`, `ctest --test-dir build -C Release --output-on-failure`.
 - 테스트 함수의 구체적 구성, 할당 실패 재현 방법 및 CTest 등록 단위는 구현 단계에서 확정한다. 위 목록은 합의한 검증 계획이며 테스트 작성 또는 통과를 의미하지 않는다.
 
+#### 1.5.6.2 Manual Test 및 플랫폼 연동 검증 — 콘솔 메뉴 방식 (합의 완료)
+
+목적 및 범위:
+
+- SampleGame은 기존 Framework 사용 예제 역할을 유지하고, 신규 기능의 상세 검증은 독립된 Test 프로그램에서 수행한다. SampleGame의 기존 기능 회귀 검증은 별도로 유지한다.
+- tests/Unit/은 Window 없는 자동 테스트, tests/Manual/은 실제 Windows / GLFW / Framework 연동 및 사용자 조작을 통한 수동 테스트로 구분한다. 현재 합의한 Input System 검증 범위를 두 방식으로 가능한 한 빠짐없이 검증한다. 결정적 입력, 잘못된 값, Overflow 및 할당 실패 재현 등은 자동 테스트를 우선하며 실제 장치 / OS 동작은 수동 테스트에서 확인한다.
+- Test 소스는 GitHub 저장소에 유지하되 Framework Release 배포 패키지 및 완성 Game에는 Test 실행 파일을 포함하지 않는다. SampleGame의 배포 포함 여부는 별도 정책으로 남긴다.
+- CMake Option으로 Test 빌드를 선택하며 기본값은 OFF로 한다 (이름 후보: LWGF_BUILD_TESTS). Framework 개발 및 CI의 테스트 빌드에서는 명시적으로 활성화하고 기존 CTest 회귀 검증이 생략되지 않게 한다. 기존 CMake / CI 구성과 통합하는 구체적인 변경은 구현 단계에서 진행한다.
+
+Manual Test 사용 방식:
+
+- 별도의 콘솔 실행 프로그램에서 숫자 메뉴로 검증 항목을 선택하고, 해당 항목의 실행 안내, 입력 상태 / 이벤트 및 관찰 결과를 콘솔 Log로 확인한다. 실제 플랫폼 입력 검증에는 LWGF의 Application / Window 및 공개 InputSystem API를 사용한다. 콘솔은 메뉴와 Log 출력 역할을 담당하고 입력 검증 자체는 Framework Window에서 수행한다.
+- 테스트 Window가 활성화된 동안 메뉴 입력 대기로 Game Loop / 이벤트 수집이 차단되지 않아야 한다. Window 종료 또는 테스트 종료 후 Cursor Mode 등 제어 상태를 안전하게 복구하고 메뉴로 돌아가 다른 검증을 실행할 수 있도록 한다.
+- 테스트 항목별 검증 절차와 기대 결과를 제공한다. 실제 OS 동작처럼 사람이 판단해야 하는 항목은 확인하지 않고 자동 PASS로 처리하지 않는다. 결과를 통과 / 실패 / 미검증으로 구분할 수 있도록 한다.
+- 모든 이벤트를 출력하는 경우와 상태 변화 중심의 출력을 구분하고, 과도한 Mouse Move / Repeat Log가 검증을 방해하지 않도록 한다. 성능 측정은 상세 Log 출력을 비활성화한 별도 조건에서 실시한다.
+- 범용 테스트 Editor, GUI 테스트 관리 시스템, 별도 Logger Framework, 실제 Game에 포함되는 테스트용 입력 API는 도입하지 않는다. 이후 Text / Rendering / UI 등 실제 필요가 생길 때 검증 항목을 추가할 수 있는 단순한 메뉴 구조를 유지한다.
+
+필수 수동 검증 범위 (메뉴 이름 및 세부 구성은 구현 시 결정):
+
+| 검증 분류 | 실제 조작 및 기대 결과 |
+| --- | --- |
+| Keyboard / Repeat | Press / Hold / Release, OS Repeat, 짧은 입력 및 상태 API와 이벤트 일치 확인 |
+| Mouse Button | 지원 8개 버튼 중 사용 가능한 장치 입력 확인, Press / Hold / Release, 위치 Snapshot 확인 |
+| Mouse Move / Wheel | 좌측 하단 원점 좌표, Delta 방향 및 누적, 수평 / 수직 Wheel 및 소수값 수신 확인 |
+| Modifier / Event Ordering | 좌우 Ctrl / Shift / Alt / Super 및 조합 입력, 장치 간 수신 순서와 이벤트별 Modifier 확인 |
+| Unicode Text | 영문 / 숫자 / 기호 및 Windows 한글 확정 문자, 수신 Code Point 확인; 전체 IME 조합 / 후보 창 및 한글 렌더링은 기존 제외 범위 유지 |
+| Focus / Cursor Boundary | Alt+Tab 및 Window 전환, 강제 Release 순서, 중복 해제 / Stuck 입력 방지, 복구 시 가짜 Press / Delta 방지, 외부 드래그 및 재진입 |
+| Cursor Mode | Normal / Hidden / Confined / Disabled 적용 및 전환, 요청 / 적용 상태 조회, Focus 상실 / 복구, 가상 좌표, 전환 시 가짜 Delta 및 안전한 해제 확인 |
+| Frame Lifecycle / Overflow | 프레임별 공개 상태 및 이벤트 관찰, 실제 입력량 증가 / 프레임 지연 시 동작 확인; 정확한 용량 경계 및 강제 할당 실패는 자동 테스트로 검증 |
+| Application / 회귀 | 초기화, 정상 종료 및 재실행, 기존 SampleGame의 입력 및 기타 기존 기능 회귀 확인 |
+
+완료 기준:
+
+- Debug / Release에서 Test 빌드가 가능하고 콘솔 메뉴로 각 필수 수동 검증을 실행할 수 있다. 테스트 Window에서 실제 입력을 조작하며 상태 / 이벤트 / 기대 결과를 확인할 수 있다.
+- 합의한 정책의 자동 및 수동 검증 결과를 기록한다. 장치나 OS 제약으로 미검증인 항목은 명시하고 통과로 간주하지 않는다. 한글 확정 문자 수신이 불가능하거나 불완전하면 1.3 정책대로 최소 IME 선행 필요성을 재검토한다.
+- 수동 테스트 종료 후 Window / Cursor 및 Resource가 정상적으로 정리되고 다음 항목을 실행할 수 있어야 한다. 기존 SampleGame은 상세 테스트 코드 없이 사용 예제로 유지하고 별도 회귀 검증을 수행한다.
+- Test 비활성 빌드 및 Framework / Game 배포에 Test 실행 파일이 포함되지 않는 것을 확인한다. 본 합의는 검증 프로그램의 구현 및 통과를 의미하지 않는다.
+
 #### 1.5.6 후속 논의 — 미확정
 
-- 1.5.6.2 SampleGame 검증
 - 1.5.6.3 MazeRunner 적용 및 회귀 검증
 - 1.5.6.4 성능 측정 및 최종 완료 기준
 
@@ -714,7 +751,7 @@ Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크
 - 사용하기 쉬운 Game API, 명확한 Resource Ownership / Lifetime, 불필요한 외부 의존성 최소화.
 - 짧은 입력과 동일 프레임 복수 입력 및 장치 간 순서, Repeat, 좌우 Modifier, Wheel / Delta, 8개 Mouse Button 검증.
 - Unicode 및 Windows 한글 확정 문자, Focus 전환·강제 해제, 외부 드래그 및 Cursor Mode 전환, Overflow / Invalid Input 검증.
-- Window 없는 내부 상태 처리 CTest와 실제 Windows 입력 및 Cursor 동작의 SampleGame 검증을 구분.
+- Window 없는 내부 상태 처리 CTest와 실제 Windows 입력 및 Cursor 동작의 독립 Manual Test를 구분한다. SampleGame은 사용 예제로 유지하며 기존 기능 회귀 검증을 별도로 진행한다.
 - Debug / Release 빌드, CTest, 기존 기능 회귀, MazeRunner 적용 가능성 및 기존 Endless Mode 입력 회귀.
 - 변경 전후 RAM / CPU / GPU / Frame Time / FPS / 시작 시간 및 가능한 경우 실행 파일·필수 파일 용량 비교. 측정 이전에 성능 목표 수치나 향상 효과를 확정하지 않는다.
 - 사용법 및 정책 문서 작성.
@@ -755,8 +792,8 @@ Technical Design (5 / 6 합의):
   - [x] 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — B안 (DigitalInputState + std::array + InputFrameState 값 복사)
 - [ ] 1.5.6 완료 기준 및 검증 방법 — 논의 중
   - [x] 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest)
-  - [ ] **1.5.6.2 SampleGame 검증 — 다음 논의**
-  - [ ] 1.5.6.3 MazeRunner 적용 및 회귀 검증
+  - [x] 1.5.6.2 Manual Test 및 플랫폼 연동 검증 — 콘솔 메뉴 + Log, Unit / Manual 분리, 선택 빌드 및 배포 제외
+  - [ ] **1.5.6.3 MazeRunner 적용 및 회귀 검증 — 다음 논의**
   - [ ] 1.5.6.4 성능 측정 및 최종 완료 기준
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
