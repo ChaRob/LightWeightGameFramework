@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle 합의 완료.
-- 다음 논의: **LWGF 1.5.5 Memory Management**
+- 다음 논의: **LWGF 1.5.5.2 기본 용량 및 최대 용량**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -596,9 +596,30 @@ Cursor Mode:
 - CursorMode에는 실제 설정 가능한 Normal / Hidden / Confined / Disabled 네 값만 유지한다. Unknown을 설정용 Enum에 추가하지 않는다. 기존 Requested Mode 조회 및 SetCursorMode의 성공 / 실패 정책은 유지한다.
 - 구체적인 비공개 함수명과 플랫폼 연결 함수 Signature는 구현 시 기존 책임 경계 및 오류 처리 정책을 유지하여 정한다. 본 합의는 실제 코드 구현 또는 테스트 완료를 의미하지 않는다.
 
-### 1.5.5 Memory Management — 다음 논의 (미확정)
+### 1.5.5 Memory Management — 논의 중
 
-기본 용량, 최대 용량, 동적 확장 및 재사용, 메모리 할당 실패, Overflow 이후 상태 정상화와 진단을 설계한다. 수치는 예시가 아닌 실제 설계 결정 및 측정에 따라 확정한다.
+#### 1.5.5.1 이벤트 저장 자료구조 및 메모리 재사용 — C안 (합의 완료)
+
+- Pending / Published 이벤트 저장 영역은 각각 기본 Allocator를 사용하는 std::vector<InputEvent>로 구성한다. 고정 크기 배열이나 매 프레임 전체 이벤트를 복사하는 방식은 채택하지 않는다.
+- 이전 Published 참조의 사용 가능 기간이 종료되고 현재 수집 구간의 입력이 확정되는 시점에 두 vector의 swap()으로 내부 저장 공간을 교환한다. 개별 이벤트를 복사하거나 이동하지 않는다.
+- swap 이후 새로운 Pending(이전 Published)의 이벤트만 clear()하여 다음 입력 수집을 준비한다. 기존 Capacity를 유지하고 매 프레임 shrink_to_fit()을 호출하지 않는다. 아직 공개하지 않은 Pending 입력을 먼저 제거하지 않는다.
+- 공개된 Published 이벤트는 다음 BeginFrame까지 변경하지 않으며 Game에는 기존 std::span<const InputEvent> 조회 API를 제공한다. 이전 참조의 사용 가능 기간은 swap 이후에도 연장되지 않는다.
+- 입력 상태, 누적값, Overflow 및 누락 횟수는 이벤트와 같은 수집 구간을 기준으로 공개 확정한다. 지속 상태는 유지하고 프레임별 정보만 다음 수집 구간에 맞춰 초기화한다 (1.5.4.1).
+- 별도 Memory Pool, 커스텀 Allocator 및 멀티스레딩은 도입하지 않는다. 기본 용량, 최대 용량, 확장 정책, 할당 실패 처리 및 전체 메모리 비용은 후속 논의에서 결정하고 구현 후 측정한다.
+
+이벤트 저장 공간 교환 예시 (설계 설명이며 실제 구현 코드가 아님):
+
+    m_pendingEvents.swap(m_publishedEvents);
+    m_pendingEvents.clear();
+
+#### 1.5.5 후속 논의 — 미확정
+
+- 1.5.5.2 기본 용량 및 최대 용량
+- 1.5.5.3 동적 확장 및 용량 관리
+- 1.5.5.4 메모리 할당 실패 및 Overflow 처리
+- 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토
+
+수치는 예시가 아닌 실제 설계 결정 및 측정에 따라 확정한다.
 
 ### 1.5.6 완료 기준 및 검증 방법 — 미확정
 
@@ -643,7 +664,12 @@ Technical Design (4 / 6 합의):
   - [x] 1.5.4.4 Focus 전환 및 강제 해제 처리 — B안 (InputSystem 직접 해제 + 신규 Press부터 복구)
   - [x] 1.5.4.5 Cursor Boundary 및 Mode 전환 처리 — Boundary B안 + 즉시 적용 A안 + 플랫폼 연결 B안
   - [x] 1.5.4.6 내부 입력 처리 및 테스트 접점 — B안 조합 (private + friend, 테스트 접근 클래스, std::optional)
-- [ ] **1.5.5 Memory Management — 다음 논의**
+- [ ] 1.5.5 Memory Management — 논의 중
+  - [x] 1.5.5.1 이벤트 저장 자료구조 및 메모리 재사용 — C안 (vector + swap)
+  - [ ] **1.5.5.2 기본 용량 및 최대 용량 — 다음 논의**
+  - [ ] 1.5.5.3 동적 확장 및 용량 관리
+  - [ ] 1.5.5.4 메모리 할당 실패 및 Overflow 처리
+  - [ ] 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토
 - [ ] 1.5.6 완료 기준 및 검증 방법
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
