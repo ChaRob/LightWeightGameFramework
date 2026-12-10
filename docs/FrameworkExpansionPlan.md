@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle, Memory Management 합의 완료.
-- 다음 논의: **LWGF 1.5.6.3 MazeRunner 적용 및 회귀 검증**
+- 다음 논의: **LWGF 1.5.6.4 성능 측정 및 최종 완료 기준**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -98,7 +98,7 @@ LWGF는 수신한 입력을 정확하게 제공한다. 모든 입력을 게임 �
 
 ### 1.1.3 상태 조회 API 반환 정책 — B안
 
-기존 API 명칭과 호출 방식은 유지한다. Keyboard 및 Mouse Button에 동일하게 적용한다.
+이번 전환에서는 기존 API 명칭과 호출 방식을 유지한다 (향후 중복 API 정리 정책은 1.5.2 참조). Keyboard 및 Mouse Button에 동일하게 적용한다.
 
 | API | 의미 |
 | --- | --- |
@@ -150,7 +150,7 @@ UI와 Game의 입력 충돌 및 명시적 소비는 LWGF 4 UI Core에서 별도�
 
 ### 1.2.2 Mouse Delta — C안
 
-- 기존 Mouse Position API를 유지하고 프레임별 Delta X / Y 및 개별 Move 이벤트를 제공한다.
+- 이번 전환에서는 기존 Mouse Position API를 유지하고 프레임별 Delta X / Y 및 개별 Move 이벤트를 제공한다. 향후 중복 API 정리 정책은 1.5.2를 따른다.
 - 이벤트별 이동량, 이동 후 좌표 및 발생 당시 Modifier를 제공하며 다른 입력과의 순서를 유지한다.
 - 기존 좌측 하단 원점 좌표계를 유지한다. 오른쪽·위쪽은 양수, 왼쪽·아래쪽은 음수이다.
 - 프레임마다 Delta를 초기화하며 이동 없는 프레임에서는 0이다.
@@ -270,7 +270,8 @@ InputSystem은 GLFW Window를 소유하거나 생성하지 않는다. KeyboardSy
 
 ### 1.5.2 Public API 접근 정책 — B안 (합의 완료)
 
-- 기존 Application 입력 API는 호환 목적으로 유지하며 InputSystem으로 위임한다.
+- 기존 Application 입력 API는 이번 전환의 호환 목적으로 유지하며 InputSystem으로 위임한다. 이는 영구 호환성 보장이 아니다.
+- InputSystem을 입력 기능의 표준 공개 접근 경로로 삼는다. 같은 역할의 중복 API를 계속 유지하거나 추가하지 않는다. 기존 Application 입력 API는 향후 정리 / 제거될 수 있음을 사용 문서 및 변경 안내에 명시하고 대체 InputSystem API와 호출 변경 방법을 제공한다. 제거 시점과 구체적인 Deprecated 표시 방식은 후속 결정 사항이며 이번에 기존 API를 즉시 제거하지 않는다.
 - 신규 입력 API는 InputSystem에만 추가한다.
 - 단일 입력 상태를 관리하고 중복 저장하지 않는다.
 - Game은 Application이 소유한 InputSystem을 참조로 접근한다.
@@ -399,7 +400,7 @@ InputSystem 공개 API 합의:
 | Overflow | HasEventOverflow() | bool |
 | Overflow | GetDroppedEventCount() | size_t |
 
-조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 호환을 위해 유지하고 위임한다. CursorMode의 요청 상태와 실제 적용 상태 분리는 1.5.4.5를 따른다. 적용 상태를 알 수 없는 경우 GetEffectiveCursorMode()는 std::nullopt를 반환한다 (1.5.4.6). 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
+조회 함수는 const 조회로 제공하고, Application의 GetInput()을 통해 InputSystem 참조에 접근한다. 기존 Application 입력 API는 이번 전환의 호환을 위해 유지하고 위임하되 향후 제거 가능성과 대체 API 안내는 1.5.2를 따른다. CursorMode의 요청 상태와 실제 적용 상태 분리는 1.5.4.5를 따른다. 적용 상태를 알 수 없는 경우 GetEffectiveCursorMode()는 std::nullopt를 반환한다 (1.5.4.6). 내부 이벤트 생성 / 초기화, Callback 및 플랫폼 제어는 1.5.4에서 결정한다. 내부 컨테이너와 용량은 1.5.5에서 결정한다.
 
 Game 사용 예시 (설계 예시이며 실제 구현이 아님):
 
@@ -740,14 +741,40 @@ Manual Test 사용 방식:
 - 수동 테스트 종료 후 Window / Cursor 및 Resource가 정상적으로 정리되고 다음 항목을 실행할 수 있어야 한다. 기존 SampleGame은 상세 테스트 코드 없이 사용 예제로 유지하고 별도 회귀 검증을 수행한다.
 - Test 비활성 빌드 및 Framework / Game 배포에 Test 실행 파일이 포함되지 않는 것을 확인한다. 본 합의는 검증 프로그램의 구현 및 통과를 의미하지 않는다.
 
+#### 1.5.6.3 MazeRunner 적용 및 회귀 검증 — B안 (호환성 검증 후 필요한 부분만 개선, 합의 완료)
+
+- LWGF Input System 구현 및 Unit / Manual Test 검증 후 MazeRunner의 별도 검증 브랜치에서 검증 대상 LWGF 커밋으로 Submodule을 갱신한다. 기존 안정 버전을 유지하고 갱신 전후 결과를 비교한다.
+- 먼저 기존 Game 코드 그대로 Debug / Release 빌드, 자동 테스트 및 실제 Endless Mode 회귀 검증을 수행한다. 이후 확인된 문제 및 실제 사용성 개선에 필요한 부분만 신규 API를 적용하고 재검증한다. 전체 Game 입력 구조를 Event 기반으로 개편하지 않는다.
+- 기존 Application 입력 API 유지 목적은 이번 전환의 호환성 검증이다. 영구적인 호환성 보장이 아니며, 동일 역할 API의 중복을 줄이기 위해 향후 기존 위임 API를 제거할 수 있다. 대체 InputSystem API 및 변경 필요성을 문서 / 변경 안내에 명시한다 (1.5.2). 신규 코드에서는 InputSystem 경로를 우선 사용한다. 상태 조회 자체를 Event 방식으로 일괄 대체하지 않는다.
+- 기존 Pressed / Released의 의미 변경(같은 수집 구간에 동시에 true 가능)과 Mouse Position Snapshot의 영향을 문서화하고 회귀를 확인한다.
+- MazeRunner의 HeldMovementInput, 0.14초 공통 이동 간격, 방향 우선순위 및 재입력 제한은 Game 정책으로 유지한다. Framework의 OS Repeat가 이를 대신하지 않는다.
+- 기존 IsClicked의 프레임 최종 Mouse Position 대신 MouseButtonEvent의 Press 당시 위치 활용, 짧은 방향키 입력의 처리, Q + 방향키 입력 순서의 개선은 실제 검증 후 필요한 경우에만 적용한다. 중복 클릭 / 화면 전환 / 아이템 소비 및 Overflow된 이벤트 목록에 의한 잘못된 판단을 방지한다.
+- 신규 Puzzle / Editor / Custom Mode 구현 및 Wheel / Delta / Unicode / Cursor 기능의 임시 Game 적용은 이번 범위에서 제외한다. 아직 Game에서 사용하지 않는 입력 기능은 Unit / Manual Test로 검증한다. Game 전용 입력 규칙이나 단축키를 Framework API에 추가하지 않는다.
+
+필수 회귀 검증 범위:
+
+| 분류 | 검증 내용 |
+| --- | --- |
+| 방향키 이동 | 단일 / 연속 이동, 방향 전환 및 우선순위, 기존 이동 간격, 짧은 입력과 프레임 지연의 영향 |
+| Recall / Wall Break / Teleport | Space, Q + 방향키의 양쪽 입력 순서, T 선택 / 확정 / 취소, 중복 소비 및 의도하지 않은 일반 이동 방지 |
+| 화면 / 게임 상태 | ESC 일시정지 및 복귀, 카운트다운 / 스테이지 전환 후 재입력 정책, 게임 오버 / 재시작 |
+| 마우스 UI | 기존 메뉴, 통계, 랭킹, 결과 화면의 클릭 / Hover 및 화면 전환 |
+| Focus | Alt+Tab 등 Focus 상실 / 복구 후 Stuck Input 및 임의 Press 방지 |
+| 기존 기능 | Endless Mode 스테이지 진행, 기록 / 통계 저장, Steam 연동, 기존 자동 테스트 |
+
+완료 기준:
+
+- MazeRunner Debug / Release 빌드와 기존 자동 테스트가 성공하며 기존 Endless Mode 및 필수 입력 회귀 검증을 통과한다. 신규 API 적용 부분은 별도로 재검증한다.
+- Steam 등 실제 환경 제약으로 검증하지 못한 항목은 미검증 및 사유로 기록하고 통과로 간주하지 않는다.
+- LWGF 검증 대상 커밋, MazeRunner 변경 전후 검증 결과, 필요한 Game 변경 및 API 전환 안내를 기록한다. Framework 변경과 Game 변경은 별도 브랜치 / PR로 관리한다. 이번 문서 PR은 실제 Submodule 갱신 또는 Game 코드 변경을 하지 않는다.
+
 #### 1.5.6 후속 논의 — 미확정
 
-- 1.5.6.3 MazeRunner 적용 및 회귀 검증
 - 1.5.6.4 성능 측정 및 최종 완료 기준
 
 ## 5. 공통 완료 기준 및 검증 방향
 
-- 기존 C++20 / CMake 및 공개 API 호환성 최대한 유지, 단 Pressed / Released의 의미 변경은 문서화 및 회귀 검증.
+- 기존 C++20 / CMake 유지 및 이번 입력 API 전환의 호환성 검증. 중복 Application 입력 API는 향후 정리 / 제거 가능하며 대체 API와 전환 방법을 안내한다 (1.5.2). Pressed / Released의 의미 변경은 문서화 및 회귀 검증.
 - 사용하기 쉬운 Game API, 명확한 Resource Ownership / Lifetime, 불필요한 외부 의존성 최소화.
 - 짧은 입력과 동일 프레임 복수 입력 및 장치 간 순서, Repeat, 좌우 Modifier, Wheel / Delta, 8개 Mouse Button 검증.
 - Unicode 및 Windows 한글 확정 문자, Focus 전환·강제 해제, 외부 드래그 및 Cursor Mode 전환, Overflow / Invalid Input 검증.
@@ -768,7 +795,7 @@ Requirement / Policy:
 Technical Design (5 / 6 합의):
 
 - [x] 1.5.1 Architecture — B안
-- [x] 1.5.2 Public API 접근 정책 — B안
+- [x] 1.5.2 Public API 접근 정책 — B안 (전환 호환성 유지, 향후 중복 API 정리 및 대체 경로 안내)
 - [x] 1.5.3 Event Structure — 합의 완료
   - [x] 1.5.3.1 이벤트 데이터 표현 방식 — C안 (`std::variant`)
   - [x] 1.5.3.2 이벤트 종류 및 Payload 구성 — B안 (입력 종류별 7개 Payload)
@@ -793,8 +820,8 @@ Technical Design (5 / 6 합의):
 - [ ] 1.5.6 완료 기준 및 검증 방법 — 논의 중
   - [x] 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest)
   - [x] 1.5.6.2 Manual Test 및 플랫폼 연동 검증 — 콘솔 메뉴 + Log, Unit / Manual 분리, 선택 빌드 및 배포 제외
-  - [ ] **1.5.6.3 MazeRunner 적용 및 회귀 검증 — 다음 논의**
-  - [ ] 1.5.6.4 성능 측정 및 최종 완료 기준
+  - [x] 1.5.6.3 MazeRunner 적용 및 회귀 검증 — B안 (호환성 검증 후 필요한 부분만 개선, 향후 API 전환 안내)
+  - [ ] **1.5.6.4 성능 측정 및 최종 완료 기준 — 다음 논의**
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
 
