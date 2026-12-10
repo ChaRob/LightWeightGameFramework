@@ -1,7 +1,7 @@
 # LWGF 기능 확장 계획 및 설계 결정 기록
 
 - 상태: 설계 논의 중. Input System의 Requirement / Policy 및 Architecture, Public API 접근 정책, Event Structure, Input Lifecycle, Memory Management 합의 완료.
-- 다음 논의: **LWGF 1.5.6 완료 기준 및 검증 방법**
+- 다음 논의: **LWGF 1.5.6.2 SampleGame 검증**
 - 이 문서는 구현 완료를 의미하지 않는다. 합의한 정책을 동일 Draft PR에 커밋으로 누적하고, 후보 및 미결정 사항을 구분한다.
 - 관련 기획: [MazeRunner PR #32, Step 7.2](https://github.com/ChaRob/LWGF-MazeRunner/pull/32)
 - 기본 원칙: [Goals.md](Goals.md) 유지.
@@ -673,9 +673,40 @@ Cursor Mode:
 
 Memory Management의 주요 구조 및 정책은 합의 완료이며, 실제 크기와 성능은 1.5.6의 검증 및 구현 결과를 통해 확인한다.
 
-### 1.5.6 완료 기준 및 검증 방법 — 다음 논의 (미확정)
+### 1.5.6 완료 기준 및 검증 방법 — 논의 중
 
-아래 공통 검증 방향을 바탕으로 자동화 가능 항목, SampleGame 수동 항목, 실제 MazeRunner 회귀, 성능 측정 조건을 구체적으로 확정한다.
+#### 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest, 합의 완료)
+
+- C++ 테스트 코드를 직접 작성하고 CMake / CTest로 실행한다. 초기 범위에서는 GoogleTest, Catch2 및 별도 테스트 / Mock Framework를 추가하지 않는다.
+- 테스트 실행 파일은 Game / SampleGame 배포 실행 파일과 분리한다. 1.5.4.6의 InputSystemTestAccess를 이용하여 실제 내부 입력 처리 경로에 결정적인 입력 순서를 전달하고 프레임 확정 후 공개 API 결과를 검증한다. GLFW Window, OpenGL Context 또는 실제 사용자 입력 없이 실행 가능해야 한다.
+- 플랫폼 제어 성공 / 실패 / 복구는 기존 함수 포인터 및 Context Pointer 접점에 테스트용 함수를 연결하여 검증한다. 실제 OS 입력 전달 및 Cursor 제한, Windows IME는 SampleGame 검증으로 구분한다.
+- 테스트 프로젝트 구성 후보: tests/CMakeLists.txt, tests/InputSystemTests.cpp, tests/InputSystemTestAccess.h. 정확한 파일명 및 테스트 실행 단위는 구현 단계에서 결정한다.
+
+필수 자동 검증 범위:
+
+| 분류 | 검증 항목 |
+| --- | --- |
+| Keyboard / Mouse Button | Press / Release / Down, 동일 구간 Press → Release, Press → Release → Press, Repeat에서 Pressed 미발생, 8개 Mouse Button, 잘못된 Key / Mouse Button 값 |
+| Event / Modifier | 장치 간 수신 순서, 7종 Payload의 GetIf 일치 / 불일치, 이벤트별 Modifier Snapshot, 좌우 Modifier 독립 상태, 비소비형 반복 조회 |
+| Mouse / Unicode | Mouse Position 및 Delta, 수평 / 수직 Wheel 누적, 음수 / Window 외부 좌표, 최초 위치 기준점, 유효한 Unicode, 잘못된 Unicode 및 NaN / Infinity |
+| Focus / Cursor | Focus 상실 시 강제 Release, 강제 해제 순서 및 Modifier, 중복 Release 방지, Focus 미보유 일반 입력 차단, 복구 시 임의 Press 방지, Cursor Boundary 독립 처리, Cursor Mode 적용 성공 / 실패 / 복구 |
+| Input Lifecycle | Pending / Published 분리, 공개 이후 수신한 입력 보존, 지속 상태 유지, 프레임 한정 상태 초기화, 입력 없는 프레임, 초기화 및 종료 상태 |
+| Memory / Overflow | 기본 Capacity 확보, 동적 용량 확장, 최대 이벤트 개수 제한, Overflow 이후 상태 갱신, 누락 수 집계, 할당 실패 재현 및 기존 이벤트 보존, 다음 수집 구간 복구, Swap 및 Capacity 재사용 |
+
+자동 테스트 완료 기준:
+
+- Debug / Release 모두 빌드 및 테스트 실행에 성공하고 필수 검증 항목 전체를 통과한다.
+- 동일한 입력에서 동일한 결과를 재현할 수 있으며 사람의 키보드 / 마우스 조작이나 Window 실행이 필요하지 않다.
+- 실패 시 실패 항목 및 원인을 확인할 수 있고 테스트 실행 결과에 실패가 반영된다. Release에서 NDEBUG로 제거될 수 있는 assert에만 의존하지 않는다.
+- 테스트 코드는 Game 배포 실행 파일에 포함하지 않는다.
+- 실제 CMake 빌드 디렉터리에 맞춰 CTest를 실행한다. 예: `ctest --test-dir build -C Debug --output-on-failure`, `ctest --test-dir build -C Release --output-on-failure`.
+- 테스트 함수의 구체적 구성, 할당 실패 재현 방법 및 CTest 등록 단위는 구현 단계에서 확정한다. 위 목록은 합의한 검증 계획이며 테스트 작성 또는 통과를 의미하지 않는다.
+
+#### 1.5.6 후속 논의 — 미확정
+
+- 1.5.6.2 SampleGame 검증
+- 1.5.6.3 MazeRunner 적용 및 회귀 검증
+- 1.5.6.4 성능 측정 및 최종 완료 기준
 
 ## 5. 공통 완료 기준 및 검증 방향
 
@@ -722,7 +753,11 @@ Technical Design (5 / 6 합의):
   - [x] 1.5.5.3 동적 확장 및 용량 관리 — C안 조합 (2배 확장 + 종료까지 유지)
   - [x] 1.5.5.4 메모리 할당 실패 및 Overflow 처리 — C/B/C안 (수집 구간 기록 중단 + 내부 원인 + 진단 반복 제한)
   - [x] 1.5.5.5 입력 상태 저장 구조 및 메모리 관리 최종 검토 — B안 (DigitalInputState + std::array + InputFrameState 값 복사)
-- [ ] **1.5.6 완료 기준 및 검증 방법 — 다음 논의**
+- [ ] 1.5.6 완료 기준 및 검증 방법 — 논의 중
+  - [x] 1.5.6.1 내부 자동 테스트 — A안 (직접 작성 + CTest)
+  - [ ] **1.5.6.2 SampleGame 검증 — 다음 논의**
+  - [ ] 1.5.6.3 MazeRunner 적용 및 회귀 검증
+  - [ ] 1.5.6.4 성능 측정 및 최종 완료 기준
 
 LWGF 2~6은 별도 후속 설계 대상이다. 위 상태는 설계 합의 진행률이며 구현 진행률이 아니다.
 
