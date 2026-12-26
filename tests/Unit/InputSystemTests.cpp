@@ -2,12 +2,187 @@
 
 #include <iostream>
 #include <limits>
+#include <new>
 
 #define CHECK(_condition) do { if (!(_condition)) { std::cerr << "Line " << __LINE__ << ": " #_condition << '\n'; return 1; } } while (false)
 
 class InputSystemTestAccess
 {
 public:
+    static int Events()
+    {
+        InputSystem input;
+        CHECK(input.Initialize({10.5, 20}));
+        CHECK(input.GetEvents().empty());
+        input.OnKey(Key::W, InputAction::Repeat);
+        input.OnKey(Key::W, InputAction::Release);
+        input.OnKey(Key::LEFT_CONTROL, InputAction::Press);
+        input.OnMouseMove({-1.5, 25});
+        input.OnMouseButton(MouseButton::Left, true);
+        input.OnKey(Key::RIGHT_CONTROL, InputAction::Press);
+        input.OnKey(Key::LEFT_CONTROL, InputAction::Release);
+        input.OnMouseMove({2, 8});
+        input.OnMouseButton(MouseButton::Left, false);
+        CHECK(input.GetEvents().empty() && !input.GetModifiers().IsCtrl());
+        input.PublishFrame();
+
+        const auto events = input.GetEvents();
+        CHECK(events.size() == 7 && input.GetEvents().data() == events.data());
+        const auto* press = events[0].GetIf<KeyboardEvent>();
+        CHECK(press && press->key == Key::LEFT_CONTROL && press->action == InputAction::Press);
+        CHECK(press->releaseReason == ReleaseReason::None && !events[0].GetIf<MouseMoveEvent>());
+        CHECK(events[0].GetModifiers().IsLeftCtrl() && !events[0].GetModifiers().IsRightCtrl());
+        const auto* move = events[1].GetIf<MouseMoveEvent>();
+        CHECK(move && move->delta.x == -12 && move->delta.y == 5);
+        const auto* click = events[2].GetIf<MouseButtonEvent>();
+        CHECK(click && click->button == MouseButton::Left && click->action == InputAction::Press);
+        CHECK(click->position.x == -1.5 && click->position.y == 25 && events[2].GetModifiers().IsCtrl());
+        CHECK(events[3].GetModifiers().IsLeftCtrl() && events[3].GetModifiers().IsRightCtrl());
+        const auto* release = events[4].GetIf<KeyboardEvent>();
+        CHECK(release && release->releaseReason == ReleaseReason::Normal);
+        CHECK(!events[4].GetModifiers().IsLeftCtrl() && events[4].GetModifiers().IsCtrl());
+        const auto* up = events[6].GetIf<MouseButtonEvent>();
+        CHECK(up && up->releaseReason == ReleaseReason::Normal && up->position.y == 8);
+
+        const InputEvent saved = events[0];
+        input.OnKey(Key::RIGHT_CONTROL, InputAction::Repeat);
+        input.OnKey(Key::RIGHT_CONTROL, InputAction::Release);
+        CHECK(input.GetModifiers().IsRightCtrl() && input.GetEvents().size() == 7);
+        input.PublishFrame();
+        CHECK(input.GetEvents().size() == 2 && !input.GetModifiers().IsCtrl());
+        const auto* repeat = input.GetEvents()[0].GetIf<KeyboardEvent>();
+        CHECK(repeat && repeat->action == InputAction::Repeat && repeat->releaseReason == ReleaseReason::None);
+        CHECK(!input.IsKeyPressed(Key::RIGHT_CONTROL) && input.GetEvents()[0].GetModifiers().IsCtrl());
+        CHECK(!input.GetEvents()[1].GetModifiers().IsCtrl());
+        CHECK(saved.GetModifiers().IsLeftCtrl());
+
+        for (Key key : {Key::LEFT_ALT, Key::RIGHT_ALT, Key::LEFT_SHIFT, Key::RIGHT_SHIFT,
+                        Key::LEFT_SUPER, Key::RIGHT_SUPER})
+            input.OnKey(key, InputAction::Press);
+        input.PublishFrame();
+        const auto mods = input.GetModifiers();
+        CHECK(mods.IsLeftShift() && mods.IsRightShift() && mods.IsShift());
+        CHECK(mods.IsLeftAlt() && mods.IsRightAlt() && mods.IsAlt());
+        CHECK(mods.IsLeftSuper() && mods.IsRightSuper() && mods.IsSuper());
+
+        // Payload access only. Platform callbacks for these types come in later stages.
+        input.Record(MouseWheelEvent{{2, 8}, {0.5, -2}});
+        input.Record(TextInputEvent{U'\uAC00'});
+        input.Record(FocusEvent{false});
+        input.Record(CursorBoundaryEvent{true});
+        input.PublishFrame();
+        const auto other = input.GetEvents();
+        CHECK(other.size() == 4);
+        CHECK(other[0].GetIf<MouseWheelEvent>() && !other[0].GetIf<TextInputEvent>());
+        CHECK(other[1].GetIf<TextInputEvent>() && !other[1].GetIf<FocusEvent>());
+        CHECK(other[2].GetIf<FocusEvent>() && !other[2].GetIf<CursorBoundaryEvent>());
+        CHECK(other[3].GetIf<CursorBoundaryEvent>() && !other[3].GetIf<KeyboardEvent>());
+        CHECK(other[1].GetModifiers().IsAlt() && other[1].GetIf<TextInputEvent>()->codePoint == U'\uAC00');
+        input.PublishFrame();
+        CHECK(input.GetEvents().empty() && input.GetModifiers().IsShift());
+        return 0;
+    }
+
+    static int Buffers()
+    {
+        InputSystem input;
+        CHECK(input.Initialize({}));
+        CHECK(input.m_pendingEvents.capacity() >= 256 && input.m_publishedEvents.capacity() >= 256);
+        std::cout << "InputEvent bytes = " << sizeof(InputEvent) << ", initial capacities = "
+                  << input.m_pendingEvents.capacity() << ", " << input.m_publishedEvents.capacity() << '\n';
+        const auto otherCapacity = input.m_publishedEvents.capacity();
+        int growths = 0;
+        for (int i = 0; i < 4096; ++i)
+        {
+            const auto old = input.m_pendingEvents.capacity();
+            input.OnMouseMove({static_cast<double>(i), 0});
+            if (old != input.m_pendingEvents.capacity())
+            {
+                CHECK(old == static_cast<std::size_t>(i));
+                CHECK(input.m_pendingEvents.capacity() >= (old < 2048 ? old * 2 : 4096));
+                ++growths;
+            }
+        }
+        CHECK(input.m_pendingEvents.size() == 4096 && !input.m_pending.dropped);
+        CHECK(input.m_pending.overflow == InputSystem::EventOverflowReason::None);
+        auto* storage = input.m_pendingEvents.data();
+        const auto grown = input.m_pendingEvents.capacity();
+        input.OnKey(Key::LEFT_SHIFT, InputAction::Press);
+        input.OnMouseButton(MouseButton::Left, true);
+        input.OnMouseMove({-10, 50});
+        input.OnKey(Key::Count, InputAction::Press);
+        input.OnKey(Key::A, InputAction::Repeat);
+        CHECK(!input.HasEventOverflow());
+        input.PublishFrame();
+        CHECK(input.HasEventOverflow() && input.GetDroppedEventCount() == 3);
+        CHECK(input.m_published.overflow == InputSystem::EventOverflowReason::CapacityLimit);
+        CHECK(input.GetEvents().size() == 4096 && input.GetEvents().data() == storage);
+        CHECK(input.GetModifiers().IsShift() && input.IsMouseButtonPressed(MouseButton::Left));
+        CHECK(input.GetMouseX() == -10);
+        CHECK(input.m_pendingEvents.capacity() == otherCapacity);
+        for (std::size_t i = 0; i < input.GetEvents().size(); ++i)
+        {
+            const auto* move = input.GetEvents()[i].GetIf<MouseMoveEvent>();
+            CHECK(move && move->position.x == static_cast<double>(i));
+        }
+        input.OnKey(Key::LEFT_SHIFT, InputAction::Release);
+        CHECK(input.GetEvents().data() == storage && input.HasEventOverflow());
+        input.PublishFrame();
+        CHECK(!input.HasEventOverflow() && input.GetDroppedEventCount() == 0);
+        CHECK(input.GetEvents().size() == 1 && !input.GetModifiers().IsShift());
+        CHECK(input.m_pendingEvents.empty() && input.m_pendingEvents.capacity() == grown);
+        input.OnMouseMove({1, 1});
+        input.PublishFrame();
+        CHECK(input.GetEvents().data() == storage);
+        std::cout << "Growths = " << growths << ", final capacity = " << grown << '\n';
+        input.Shutdown();
+        CHECK(input.m_pendingEvents.capacity() == 0 && input.m_publishedEvents.capacity() == 0);
+        return 0;
+    }
+
+    static int AllocationFailure()
+    {
+        InputSystem input;
+        const auto reserve = input.m_reserve;
+        static int attempts;
+        input.m_reserve = [](auto& _events, std::size_t _count)
+        {
+            if (++attempts == 2)
+                throw std::bad_alloc{};
+            _events.reserve(_count);
+        };
+        CHECK(!input.Initialize({1, 1}));
+        CHECK(input.GetEvents().empty() && input.GetMouseX() == 0);
+        CHECK(!input.m_pendingEvents.capacity() && !input.m_publishedEvents.capacity());
+
+        input.m_reserve = reserve;
+        CHECK(input.Initialize({}));
+        const auto capacity = input.m_pendingEvents.capacity();
+        for (std::size_t i = 0; i < capacity; ++i)
+            input.OnMouseMove({static_cast<double>(i), 0});
+        attempts = 0;
+        input.m_reserve = [](auto&, std::size_t) { ++attempts; throw std::bad_alloc{}; };
+        input.OnKey(Key::A, InputAction::Press);
+        input.OnKey(Key::A, InputAction::Release);
+        input.OnKey(Key::A, InputAction::Release);
+        input.OnMouseMove({4, 7});
+        CHECK(attempts == 1);
+        input.PublishFrame();
+        CHECK(input.m_published.overflow == InputSystem::EventOverflowReason::AllocationFailed);
+        CHECK(input.HasEventOverflow() && input.GetDroppedEventCount() == 3);
+        CHECK(input.GetEvents().size() == capacity && input.GetMouseY() == 7);
+        CHECK(input.IsKeyPressed(Key::A) && input.IsKeyReleased(Key::A) && !input.IsKeyDown(Key::A));
+        input.m_reserve = reserve;
+        input.OnKey(Key::A, InputAction::Press);
+        input.PublishFrame();
+        CHECK(input.GetEvents().size() == 1 && !input.HasEventOverflow());
+        for (std::size_t i = 0; i <= capacity; ++i)
+            input.OnKey(Key::A, InputAction::Repeat);
+        input.PublishFrame();
+        CHECK(input.GetEvents().size() == capacity + 1 && !input.HasEventOverflow());
+        return 0;
+    }
+
     static int Run()
     {
         InputSystem input;
@@ -15,15 +190,15 @@ public:
         const auto button = MouseButton::Middle;
         CHECK(!input.IsKeyDown(key) && !input.IsMouseButtonDown(button));
         CHECK(input.GetMouseX() == 0 && input.GetMouseY() == 0);
-        input.Initialize({12.5, 30});
+        CHECK(input.Initialize({12.5, 30}));
         CHECK(input.GetMousePosition().x == 12.5 && input.GetMouseY() == 30);
 
-        input.OnKey(key, false);
+        input.OnKey(key, InputAction::Release);
         input.OnMouseButton(button, false);
         input.PublishFrame();
         CHECK(!input.IsKeyReleased(key) && !input.IsMouseButtonReleased(button));
 
-        input.OnKey(key, true);
+        input.OnKey(key, InputAction::Press);
         input.OnMouseButton(button, true);
         input.OnMouseMove({-3, 7});
         CHECK(!input.IsKeyPressed(key) && !input.IsMouseButtonDown(button));
@@ -33,7 +208,7 @@ public:
         CHECK(input.IsMouseButtonDown(button) && input.IsMouseButtonPressed(button));
         CHECK(!input.IsMouseButtonReleased(button));
 
-        input.OnKey(key, true);
+        input.OnKey(key, InputAction::Press);
         input.OnMouseButton(button, true);
         input.OnMouseMove({std::numeric_limits<double>::infinity(), 20});
         input.OnMouseMove({0, std::numeric_limits<double>::quiet_NaN()});
@@ -42,7 +217,7 @@ public:
         CHECK(input.IsKeyDown(key) && !input.IsKeyPressed(key));
         CHECK(input.IsMouseButtonDown(button) && !input.IsMouseButtonPressed(button));
 
-        input.OnKey(key, false);
+        input.OnKey(key, InputAction::Release);
         input.OnMouseButton(button, false);
         CHECK(input.IsKeyDown(key) && input.IsMouseButtonDown(button));
         input.PublishFrame();
@@ -55,7 +230,7 @@ public:
         {
             for (bool down : {true, false, finishDown})
             {
-                input.OnKey(key, down);
+                input.OnKey(key, down ? InputAction::Press : InputAction::Release);
                 input.OnMouseButton(button, down);
             }
             input.PublishFrame();
@@ -67,7 +242,7 @@ public:
 
         for (auto invalid : {static_cast<Key>(-1), Key::Count})
         {
-            input.OnKey(invalid, true);
+            input.OnKey(invalid, InputAction::Press);
             CHECK(!input.IsKeyDown(invalid) && !input.IsKeyPressed(invalid) && !input.IsKeyReleased(invalid));
         }
         for (auto invalid : {static_cast<MouseButton>(-1), static_cast<MouseButton>(8)})
@@ -92,5 +267,8 @@ public:
 
 int main()
 {
-    return InputSystemTestAccess::Run();
+    CHECK(InputSystemTestAccess::Run() == 0);
+    CHECK(InputSystemTestAccess::Events() == 0);
+    CHECK(InputSystemTestAccess::Buffers() == 0);
+    CHECK(InputSystemTestAccess::AllocationFailure() == 0);
 }

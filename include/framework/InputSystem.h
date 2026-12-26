@@ -1,15 +1,10 @@
 #pragma once
 
-#include <framework/Key.h>
-#include <framework/MouseButton.h>
+#include <framework/InputEvent.h>
 #include <array>
 #include <cstddef>
-
-struct InputVector2
-{
-    double x = 0.0;
-    double y = 0.0;
-};
+#include <span>
+#include <vector>
 
 class InputSystem
 {
@@ -31,6 +26,13 @@ public:
     double GetMouseX() const { return m_published.position.x; }
     double GetMouseY() const { return m_published.position.y; }
 
+    ModifierState GetModifiers() const { return m_published.modifiers; }
+    // Non-consuming view. Copy individual events to retain them beyond the next
+    // BeginFrame or shutdown. Payload pointers have the same lifetime as the view.
+    std::span<const InputEvent> GetEvents() const { return m_publishedEvents; }
+    bool HasEventOverflow() const { return m_published.overflow != EventOverflowReason::None; }
+    std::size_t GetDroppedEventCount() const { return m_published.dropped; }
+
 private:
     InputSystem() = default;
 
@@ -43,19 +45,34 @@ private:
         void SetDown(bool _down);
     };
 
+    enum class EventOverflowReason { None, CapacityLimit, AllocationFailed };
+
     struct InputFrameState
     {
         std::array<DigitalInputState, static_cast<std::size_t>(Key::Count)> keys{};
         std::array<DigitalInputState, static_cast<std::size_t>(MouseButton::Middle) + 1> buttons{};
+        ModifierState modifiers{};
+        EventOverflowReason overflow = EventOverflowReason::None;
+        std::size_t dropped = 0;
         InputVector2 position{};
     };
 
-    void Initialize(InputVector2 _position);
+    [[nodiscard]] bool Initialize(InputVector2 _position);
     void Shutdown();
-    void OnKey(Key _key, bool _down);
+    void OnKey(Key _key, InputAction _action);
     void OnMouseButton(MouseButton _button, bool _down);
     void OnMouseMove(InputVector2 _position);
+    void Record(const InputEvent::Payload& _payload);
     void PublishFrame();
+
+    static constexpr std::size_t kInitialCapacity = 256;
+    static constexpr std::size_t kMaxEvents = 4096;
+    using EventBuffer = std::vector<InputEvent>;
+    // Private reserve seam for deterministic bad_alloc tests. No custom allocator.
+    void (*m_reserve)(EventBuffer&, std::size_t) =
+        [](EventBuffer& _events, std::size_t _count) { _events.reserve(_count); };
+    EventBuffer m_pendingEvents;
+    EventBuffer m_publishedEvents;
 
     InputFrameState m_pending{};
     InputFrameState m_published{};
