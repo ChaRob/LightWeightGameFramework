@@ -134,6 +134,19 @@ git submodule update --init --recursive
 
 이 명령은 게임 저장소가 기록하고 있는 LWGF Commit으로 Submodule을 맞춥니다.
 
+## 입력 상태 조회
+
+`Application::BeginFrame()` 이후 `const auto& input = app.GetInput();`으로 현재 프레임의 입력을 조회합니다.
+기존 `app.IsKeyPressed(Key::W)` 등의 키보드·마우스 API는 호환용이며 향후 제거될 수 있습니다.
+새 코드에서는 `input.IsKeyPressed(Key::W)`, `input.IsMouseButtonDown(MouseButton::Left)`, `input.GetMousePosition()`을 사용합니다.
+마우스 위치는 창의 좌측 하단이 원점이며 다음 BeginFrame까지 유지됩니다.
+
+같은 프레임에 눌렀다 떼면 Pressed와 Released가 모두 true입니다. 마지막 눌림 상태는 Down으로 확인합니다.
+키를 길게 눌러 발생한 OS 반복 입력은 Pressed를 다시 발생시키지 않습니다.
+
+개발용 테스트는 기본적으로 꺼져 있습니다. CMake 구성 시 `-DBUILD_TESTING=ON`을 지정하고 빌드한 뒤
+`ctest --test-dir <빌드 디렉터리> --output-on-failure`로 실행합니다.
+
 ## 키보드 입력
 
 `<framework/Key.h>`의 `Key`는 GLFW 3.5.1에서 정의한 **120개의 실제 키 식별자**를 모두 지원합니다. 기존 `Key::W`, `Key::ESCAPE`, 방향키 API는 그대로 사용할 수 있습니다.
@@ -146,17 +159,17 @@ git submodule update --init --recursive
 `Application::BeginFrame()` 이후 `IsKeyDown`(누르고 있음), `IsKeyPressed`(이번 프레임에 눌림), `IsKeyReleased`(이번 프레임에 떼어짐)를 사용합니다.
 
 ```cpp
-if (_app.IsKeyPressed(Key::SPACE))
+if (_app.GetInput().IsKeyPressed(Key::SPACE))
 {
     // 점프 등 1회 동작
 }
 
-if (_app.IsKeyDown(Key::LEFT_SHIFT) && _app.IsKeyDown(Key::NUM_1))
+if (_app.GetInput().IsKeyDown(Key::LEFT_SHIFT) && _app.GetInput().IsKeyDown(Key::NUM_1))
 {
     // Shift + 숫자행 1
 }
 
-if (_app.IsKeyReleased(Key::KP_ENTER))
+if (_app.GetInput().IsKeyReleased(Key::KP_ENTER))
 {
     // 숫자패드 Enter를 뗀 순간
 }
