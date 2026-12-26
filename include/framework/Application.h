@@ -56,5 +56,7 @@ private:
 
     static void KeyCallback(GLFWwindow* _window, int _key, int, int _action, int);
     static void MouseButtonCallback(GLFWwindow* _window, int _button, int _action, int);
+    static void ScrollCallback(GLFWwindow* _window, double _x, double _y);
+    static void CharCallback(GLFWwindow* _window, unsigned int _codePoint);
     static void CursorPositionCallback(GLFWwindow* _window, double _x, double _y);
 };

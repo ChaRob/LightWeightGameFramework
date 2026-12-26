@@ -60,13 +60,17 @@ bool InputSystem::Initialize(InputVector2 _position)
     }
 
     if (std::isfinite(_position.x) && std::isfinite(_position.y))
+    {
         m_pending.position = _position;
+        m_hasMouseBaseline = true;
+    }
     m_published = m_pending;
     return true;
 }
 
 void InputSystem::Shutdown()
 {
+    m_hasMouseBaseline = false;
     m_pending = {};
     m_published = {};
     EventBuffer{}.swap(m_pendingEvents);
@@ -180,9 +184,44 @@ void InputSystem::OnMouseMove(InputVector2 _position)
         return;
     }
 
-    const InputVector2 delta{_position.x - m_pending.position.x, _position.y - m_pending.position.y};
+    InputVector2 delta{};
+    if (m_hasMouseBaseline)
+        delta = {_position.x - m_pending.position.x, _position.y - m_pending.position.y};
+    m_hasMouseBaseline = true;
+    m_pending.delta.x += delta.x;
+    m_pending.delta.y += delta.y;
     m_pending.position = _position;
     Record(MouseMoveEvent{_position, delta});
+}
+
+void InputSystem::OnMouseWheel(InputVector2 _scroll)
+{
+    if (!std::isfinite(_scroll.x) || !std::isfinite(_scroll.y))
+    {
+#ifndef NDEBUG
+        static const bool reported = (std::fputs("InputSystem: non-finite wheel offset\n", stderr), true);
+        (void)reported;
+#endif
+        return;
+    }
+
+    m_pending.wheel.x += _scroll.x;
+    m_pending.wheel.y += _scroll.y;
+    Record(MouseWheelEvent{m_pending.position, _scroll});
+}
+
+void InputSystem::OnTextInput(char32_t _codePoint)
+{
+    if (_codePoint > 0x10FFFF || (_codePoint >= 0xD800 && _codePoint <= 0xDFFF))
+    {
+#ifndef NDEBUG
+        static const bool reported = (std::fputs("InputSystem: invalid Unicode scalar\n", stderr), true);
+        (void)reported;
+#endif
+        return;
+    }
+
+    Record(TextInputEvent{_codePoint});
 }
 
 void InputSystem::PublishFrame()
@@ -198,6 +237,8 @@ void InputSystem::PublishFrame()
     m_pendingEvents.clear();
     m_pending.overflow = EventOverflowReason::None;
     m_pending.dropped = 0;
+    m_pending.delta = {};
+    m_pending.wheel = {};
 
     // Callbacks after publication belong to the next frame.
     for (auto& key : m_pending.keys)

@@ -1,6 +1,7 @@
 #include <framework/InputSystem.h>
 
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <new>
 
@@ -65,9 +66,8 @@ public:
         CHECK(mods.IsLeftAlt() && mods.IsRightAlt() && mods.IsAlt());
         CHECK(mods.IsLeftSuper() && mods.IsRightSuper() && mods.IsSuper());
 
-        // Payload access only. Platform callbacks for these types come in later stages.
-        input.Record(MouseWheelEvent{{2, 8}, {0.5, -2}});
-        input.Record(TextInputEvent{U'\uAC00'});
+        input.OnMouseWheel({0.5, -2});
+        input.OnTextInput(U'\uAC00');
         input.Record(FocusEvent{false});
         input.Record(CursorBoundaryEvent{true});
         input.PublishFrame();
@@ -80,6 +80,87 @@ public:
         CHECK(other[1].GetModifiers().IsAlt() && other[1].GetIf<TextInputEvent>()->codePoint == U'\uAC00');
         input.PublishFrame();
         CHECK(input.GetEvents().empty() && input.GetModifiers().IsShift());
+        return 0;
+    }
+
+    static int ExtendedMouse()
+    {
+        InputSystem input;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        CHECK(input.Initialize({nan, 0}));
+        input.OnMouseMove({17, -9});
+        input.PublishFrame();
+        CHECK(input.GetMouseDelta().x == 0 && input.GetMouseDelta().y == 0);
+        CHECK(input.Initialize({1, 4}));
+        input.OnMouseMove({-1, 6.5});
+        input.OnMouseWheel({0.25, -1.5});
+        input.OnMouseWheel({nan, 1});
+        input.OnMouseWheel({1, inf});
+        input.OnMouseMove({2, 2});
+        input.OnMouseWheel({-1, 0.25});
+        CHECK(input.GetMouseDelta().x == 0 && input.GetMouseWheel().y == 0);
+        input.PublishFrame();
+        CHECK(input.GetMouseDelta().x == 1 && input.GetMouseDelta().y == -2);
+        CHECK(input.GetMouseWheel().x == -0.75 && input.GetMouseWheel().y == -1.25);
+        const auto events = input.GetEvents();
+        CHECK(events.size() == 4);
+        const auto* wheel = events[1].GetIf<MouseWheelEvent>();
+        CHECK(wheel && wheel->position.x == -1 && wheel->position.y == 6.5);
+        CHECK(wheel->scrollDelta.x == 0.25 && wheel->scrollDelta.y == -1.5);
+        const auto* move = events[2].GetIf<MouseMoveEvent>();
+        CHECK(move && move->delta.x == 3 && move->delta.y == -4.5);
+        input.PublishFrame();
+        CHECK(input.GetMouseDelta().x == 0 && input.GetMouseDelta().y == 0);
+        CHECK(input.GetMouseWheel().x == 0 && input.GetMouseWheel().y == 0);
+        CHECK(input.GetMouseX() == 2 && input.GetMouseY() == 2);
+
+        for (int i = 0; i < 8; ++i)
+            input.OnMouseButton(static_cast<MouseButton>(i), true);
+        input.OnMouseButton(static_cast<MouseButton>(8), true);
+        input.PublishFrame();
+        CHECK(input.GetEvents().size() == 8);
+        for (int i = 0; i < 8; ++i)
+        {
+            const auto button = static_cast<MouseButton>(i);
+            const auto* press = input.GetEvents()[i].GetIf<MouseButtonEvent>();
+            CHECK(press && press->button == button && press->position.x == 2);
+            CHECK(input.IsMouseButtonDown(button) && input.IsMouseButtonPressed(button));
+            input.OnMouseButton(button, false);
+        }
+        input.PublishFrame();
+        CHECK(input.GetEvents().size() == 8);
+        for (int i = 0; i < 8; ++i)
+        {
+            const auto button = static_cast<MouseButton>(i);
+            CHECK(input.IsMouseButtonReleased(button) && !input.IsMouseButtonDown(button));
+        }
+        return 0;
+    }
+
+    static int Unicode()
+    {
+        InputSystem input;
+        CHECK(input.Initialize({}));
+        input.OnKey(Key::A, InputAction::Press);
+        input.OnKey(Key::A, InputAction::Repeat);
+        constexpr char32_t scalars[] = {U'a', U'a', U'\uD55C', U'\U0001F603', 0, 0xD7FF, 0xE000, 0x10FFFF};
+        for (auto scalar : scalars)
+            input.OnTextInput(scalar);
+        input.OnTextInput(0xD800);
+        input.OnTextInput(0xDFFF);
+        input.OnTextInput(0x110000);
+        input.OnMouseWheel({0, 1});
+        input.PublishFrame();
+        const auto events = input.GetEvents();
+        CHECK(events.size() == std::size(scalars) + 3);
+        CHECK(events[0].GetIf<KeyboardEvent>() && events[1].GetIf<KeyboardEvent>());
+        for (std::size_t i = 0; i < std::size(scalars); ++i)
+        {
+            const auto* text = events[i + 2].GetIf<TextInputEvent>();
+            CHECK(text && text->codePoint == scalars[i]);
+        }
+        CHECK(events.back().GetIf<MouseWheelEvent>() && !input.HasEventOverflow());
         return 0;
     }
 
@@ -110,15 +191,19 @@ public:
         input.OnKey(Key::LEFT_SHIFT, InputAction::Press);
         input.OnMouseButton(MouseButton::Left, true);
         input.OnMouseMove({-10, 50});
+        input.OnMouseWheel({1, -0.25});
+        input.OnTextInput(0xD800);
+        input.OnTextInput(U'X');
         input.OnKey(Key::Count, InputAction::Press);
         input.OnKey(Key::A, InputAction::Repeat);
         CHECK(!input.HasEventOverflow());
         input.PublishFrame();
-        CHECK(input.HasEventOverflow() && input.GetDroppedEventCount() == 3);
+        CHECK(input.HasEventOverflow() && input.GetDroppedEventCount() == 5);
         CHECK(input.m_published.overflow == InputSystem::EventOverflowReason::CapacityLimit);
         CHECK(input.GetEvents().size() == 4096 && input.GetEvents().data() == storage);
         CHECK(input.GetModifiers().IsShift() && input.IsMouseButtonPressed(MouseButton::Left));
-        CHECK(input.GetMouseX() == -10);
+        CHECK(input.GetMouseX() == -10 && input.GetMouseDelta().x == -10);
+        CHECK(input.GetMouseWheel().y == -0.25);
         CHECK(input.m_pendingEvents.capacity() == otherCapacity);
         for (std::size_t i = 0; i < input.GetEvents().size(); ++i)
         {
@@ -269,6 +354,8 @@ int main()
 {
     CHECK(InputSystemTestAccess::Run() == 0);
     CHECK(InputSystemTestAccess::Events() == 0);
+    CHECK(InputSystemTestAccess::ExtendedMouse() == 0);
+    CHECK(InputSystemTestAccess::Unicode() == 0);
     CHECK(InputSystemTestAccess::Buffers() == 0);
     CHECK(InputSystemTestAccess::AllocationFailure() == 0);
 }

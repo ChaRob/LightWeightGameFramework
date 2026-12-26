@@ -23,6 +23,8 @@ public:
     bool IsMouseButtonReleased(MouseButton _button) const;
 
     InputVector2 GetMousePosition() const { return m_published.position; }
+    InputVector2 GetMouseDelta() const { return m_published.delta; }
+    InputVector2 GetMouseWheel() const { return m_published.wheel; }
     double GetMouseX() const { return m_published.position.x; }
     double GetMouseY() const { return m_published.position.y; }
 
@@ -50,11 +52,13 @@ private:
     struct InputFrameState
     {
         std::array<DigitalInputState, static_cast<std::size_t>(Key::Count)> keys{};
-        std::array<DigitalInputState, static_cast<std::size_t>(MouseButton::Middle) + 1> buttons{};
+        std::array<DigitalInputState, static_cast<std::size_t>(MouseButton::Button8) + 1> buttons{};
         ModifierState modifiers{};
         EventOverflowReason overflow = EventOverflowReason::None;
         std::size_t dropped = 0;
         InputVector2 position{};
+        InputVector2 delta{};
+        InputVector2 wheel{};
     };
 
     [[nodiscard]] bool Initialize(InputVector2 _position);
@@ -62,6 +66,8 @@ private:
     void OnKey(Key _key, InputAction _action);
     void OnMouseButton(MouseButton _button, bool _down);
     void OnMouseMove(InputVector2 _position);
+    void OnMouseWheel(InputVector2 _scroll);
+    void OnTextInput(char32_t _codePoint);
     void Record(const InputEvent::Payload& _payload);
     void PublishFrame();
 
@@ -74,6 +80,7 @@ private:
     EventBuffer m_pendingEvents;
     EventBuffer m_publishedEvents;
 
+    bool m_hasMouseBaseline = false;
     InputFrameState m_pending{};
     InputFrameState m_published{};
 };
