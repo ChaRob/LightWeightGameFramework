@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <iostream>
 #include <iterator>
 #include <glad/gl.h>
@@ -209,6 +210,71 @@ void Application::CharCallback(GLFWwindow* _window, unsigned int _codePoint)
         app->m_input.OnTextInput(static_cast<char32_t>(_codePoint));
 }
 
+bool Application::ApplyCursorMode(void* _context, CursorMode _mode, InputVector2& _position)
+{
+    auto& app = *static_cast<Application*>(_context);
+    int mode;
+    switch (_mode)
+    {
+    case CursorMode::Normal:   mode = GLFW_CURSOR_NORMAL; break;
+    case CursorMode::Hidden:   mode = GLFW_CURSOR_HIDDEN; break;
+    case CursorMode::Confined: mode = GLFW_CURSOR_CAPTURED; break;
+    case CursorMode::Disabled: mode = GLFW_CURSOR_DISABLED; break;
+    default: return false;
+    }
+
+    const auto check = [](const char* _operation)
+    {
+        const char* description = nullptr;
+        const int error = glfwGetError(&description);
+        if (error == GLFW_NO_ERROR)
+            return true;
+        std::fprintf(stderr, "%s: GLFW error %d (%s)\n", _operation, error,
+            description ? description : "no description");
+        return false;
+    };
+
+    check("Before cursor mode change");
+    glfwSetInputMode(app.m_window, GLFW_CURSOR, mode);
+    if (!check("glfwSetInputMode"))
+        return false;
+    const int actual = glfwGetInputMode(app.m_window, GLFW_CURSOR);
+    if (!check("glfwGetInputMode") || actual != mode)
+        return false;
+
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(app.m_window, &x, &y);
+    if (!check("glfwGetCursorPos"))
+        return false;
+    _position = {x, app.m_height - y};
+    return true;
+}
+
+void Application::FocusCallback(GLFWwindow* _window, int _focused)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (!app)
+        return;
+
+    if (_focused == GLFW_TRUE)
+    {
+        double x = 0.0;
+        double y = 0.0;
+        glfwGetCursorPos(_window, &x, &y);
+        app->m_input.OnFocus(true, InputVector2{x, app->m_height - y});
+    }
+    else
+        app->m_input.OnFocus(false);
+}
+
+void Application::CursorEnterCallback(GLFWwindow* _window, int _inside)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnCursorBoundary(_inside == GLFW_TRUE);
+}
+
 Application::~Application()
 {
     if (m_window != nullptr)
@@ -218,8 +284,10 @@ Application::~Application()
         glfwSetCursorPosCallback(m_window, nullptr);
         glfwSetScrollCallback(m_window, nullptr);
         glfwSetCharCallback(m_window, nullptr);
-        glfwSetWindowUserPointer(m_window, nullptr);
+        glfwSetWindowFocusCallback(m_window, nullptr);
+        glfwSetCursorEnterCallback(m_window, nullptr);
         m_input.Shutdown();
+        glfwSetWindowUserPointer(m_window, nullptr);
         glfwDestroyWindow(m_window);
         m_window = nullptr;
     }
@@ -282,7 +350,9 @@ bool Application::Initialize(const char* _windowTitle)
     double x = 0.0;
     double y = 0.0;
     glfwGetCursorPos(m_window, &x, &y);
-    if (!m_input.Initialize({x, m_height - y}))
+    const bool focused = glfwGetWindowAttrib(m_window, GLFW_FOCUSED) == GLFW_TRUE;
+    const bool inside = glfwGetWindowAttrib(m_window, GLFW_HOVERED) == GLFW_TRUE;
+    if (!m_input.Initialize({x, m_height - y}, focused, inside, ApplyCursorMode, this))
     {
         glfwDestroyWindow(m_window);
         m_window = nullptr;
@@ -295,6 +365,8 @@ bool Application::Initialize(const char* _windowTitle)
     glfwSetCursorPosCallback(m_window, CursorPositionCallback);
     glfwSetScrollCallback(m_window, ScrollCallback);
     glfwSetCharCallback(m_window, CharCallback);
+    glfwSetWindowFocusCallback(m_window, FocusCallback);
+    glfwSetCursorEnterCallback(m_window, CursorEnterCallback);
 
     m_previousTime = glfwGetTime();
 

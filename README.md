@@ -150,7 +150,7 @@ git submodule update --init --recursive
 ## 프레임 입력 이벤트
 
 키보드(Press, Release, OS Repeat), 마우스 8버튼, 이동, 휠, 확정 문자를 수신 순서대로 기록합니다.
-포커스와 커서 경계는 이벤트 자료형만 정의되어 있습니다.
+포커스 전환과 창 경계 진입·이탈도 같은 순서로 조회할 수 있습니다.
 
 - `GetMouseDelta()`는 오른쪽과 위쪽을 양수로 하는 프레임 이동량입니다. `GetMouseWheel()`은 수평·수직 스크롤 누적값입니다. 두 값은 소수점을 보존하며 입력이 없는 프레임에는 0입니다.
 - `event.GetIf<MouseWheelEvent>()`로 각 스크롤의 위치와 이동량을 확인합니다. `MouseButton::Button4`부터 `Button8`까지도 기존 버튼 API로 조회합니다. 실제 수신 여부는 장치와 OS에 따라 달라집니다.
@@ -174,6 +174,26 @@ for (const auto& event : input.GetEvents())
 - 두 버퍼는 각각 256개로 시작하며 필요한 경우 두 배씩 확장하고 종료까지 재사용합니다.
 - 수집 구간당 4,096개를 초과하거나 확장에 실패하면 그 구간의 남은 이벤트 기록을 중단합니다. `HasEventOverflow()`와 `GetDroppedEventCount()`로 누락을 확인하세요. 기록된 부분의 순서는 유지되며 현재 입력 상태는 계속 갱신됩니다.
 
+### 포커스와 커서 제어
+
+`IsFocused()`와 `IsCursorInside()`는 프레임에 공개된 서로 독립적인 상태입니다.
+포커스를 잃으면 FocusEvent 뒤에 눌린 키와 마우스 버튼의 Release 이벤트가 각각 열거형 순서로 기록됩니다.
+강제 해제는 `ReleaseReason::FocusLost`로 구분합니다. 창 밖으로 나가는 것만으로는 강제 해제하지 않습니다.
+포커스가 없는 동안에는 일반 입력을 무시하며 복귀 시 눌림 상태를 자동 복원하지 않습니다.
+
+```cpp
+auto& input = app.GetInput();
+if (input.IsKeyPressed(Key::F))
+    input.SetCursorMode(CursorMode::Confined);
+if (input.IsKeyPressed(Key::ESCAPE))
+    input.SetCursorMode(CursorMode::Normal);
+```
+
+- Normal은 일반 커서, Hidden은 숨김, Confined는 표시 및 창 내부 제한, Disabled는 숨김 및 무제한 가상 좌표입니다. Disabled의 좌표는 화면상의 물리적 위치와 다를 수 있습니다.
+- `GetCursorMode()`는 요청, `GetEffectiveCursorMode()`는 확인한 GLFW 설정을 즉시 반환합니다. 적용 상태가 불확실하면 `std::nullopt`입니다. 실제 OS 제한은 별도로 확인하세요.
+- `SetCursorMode()`는 포커스가 있으면 즉시 적용하며 실패 시 false를 반환하고 이전 모드 복구를 시도합니다. 포커스를 잃으면 일시적으로 Normal로 전환합니다. 이때 true는 요청 수락을 뜻하며 복귀 시 최신 요청을 프레임 공개 전에 적용합니다.
+- ESC 처리, 드래그 취소, 게임 일시정지 정책은 게임에서 결정합니다.
+
 ### Windows 수동 입력 테스트
 
 `BUILD_TESTING=ON`으로 빌드한 뒤 Ninja 기준으로 빌드 폴더의 `tests/InputManualTests.exe`를 실행합니다.
@@ -181,6 +201,7 @@ for (const auto& event : input.GetEvents())
 
 1. 마우스를 오른쪽·위쪽으로 이동해 양의 Delta를 확인합니다. 가능한 버튼의 누름·해제와 휠의 개별 값 및 프레임 합계를 확인합니다.
 2. 영문, 숫자, 기호를 입력하고 한글 ‘한’을 입력한 뒤 공백으로 확정합니다. 콘솔에서 `U+D55C`를 확인합니다. 한글 조합 중 표시나 글꼴 렌더링은 검사하지 않습니다.
+3. Focus and cursor에서 숫자 키 1~4로 Normal, Hidden, Confined, Disabled를 전환합니다. W를 누른 채 Alt+Tab으로 나가서 키를 떼고 복귀합니다. FocusLost 해제, 요청 유지, 적용 모드 복구, 마우스를 움직이지 않았을 때 좌표 점프에 따른 가짜 Delta가 없는지 확인합니다. Normal에서 창 밖으로 드래그한 뒤 놓으면 플랫폼에서 전달한 일반 Release가 표시되어야 합니다.
 
 ## 키보드 입력
 

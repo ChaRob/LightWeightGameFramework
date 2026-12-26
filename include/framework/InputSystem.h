@@ -1,6 +1,8 @@
 #pragma once
 
+#include <framework/CursorMode.h>
 #include <framework/InputEvent.h>
+#include <optional>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -28,6 +30,14 @@ public:
     double GetMouseX() const { return m_published.position.x; }
     double GetMouseY() const { return m_published.position.y; }
 
+    bool IsFocused() const { return m_published.focused; }
+    bool IsCursorInside() const { return m_published.inside; }
+
+    // Control state is live, unlike the frame snapshot. An unfocused request is deferred.
+    CursorMode GetCursorMode() const { return m_requested; }
+    std::optional<CursorMode> GetEffectiveCursorMode() const { return m_effective; }
+    bool SetCursorMode(CursorMode _mode);
+
     ModifierState GetModifiers() const { return m_published.modifiers; }
     // Non-consuming view. Copy individual events to retain them beyond the next
     // BeginFrame or shutdown. Payload pointers have the same lifetime as the view.
@@ -54,6 +64,8 @@ private:
         std::array<DigitalInputState, static_cast<std::size_t>(Key::Count)> keys{};
         std::array<DigitalInputState, static_cast<std::size_t>(MouseButton::Button8) + 1> buttons{};
         ModifierState modifiers{};
+        bool focused = false;
+        bool inside = false;
         EventOverflowReason overflow = EventOverflowReason::None;
         std::size_t dropped = 0;
         InputVector2 position{};
@@ -61,7 +73,13 @@ private:
         InputVector2 wheel{};
     };
 
-    [[nodiscard]] bool Initialize(InputVector2 _position);
+    using CursorControl = bool (*)(void*, CursorMode, InputVector2&);
+    [[nodiscard]] bool Initialize(InputVector2 _position, bool _focused = true, bool _inside = true,
+        CursorControl _control = nullptr, void* _context = nullptr);
+    bool ApplyMode(CursorMode _mode);
+    void OnFocus(bool _focused, std::optional<InputVector2> _position = std::nullopt);
+    void OnCursorBoundary(bool _inside);
+    void ResetMouseBaseline(InputVector2 _position);
     void Shutdown();
     void OnKey(Key _key, InputAction _action);
     void OnMouseButton(MouseButton _button, bool _down);
@@ -80,6 +98,13 @@ private:
     EventBuffer m_pendingEvents;
     EventBuffer m_publishedEvents;
 
+    CursorControl m_control = nullptr;
+    void* m_context = nullptr;
+    CursorMode m_requested = CursorMode::Normal;
+    std::optional<CursorMode> m_effective;
+    bool m_restorePending = false;
+    bool m_applyingMode = false;
+    bool m_ignorePositionEcho = false;
     bool m_hasMouseBaseline = false;
     InputFrameState m_pending{};
     InputFrameState m_published{};

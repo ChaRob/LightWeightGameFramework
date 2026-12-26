@@ -1,5 +1,6 @@
 #include <framework/InputSystem.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <new>
@@ -44,7 +45,8 @@ void ModifierState::Update(Key _key, bool _down)
         m_bits &= static_cast<std::uint8_t>(~bit);
 }
 
-bool InputSystem::Initialize(InputVector2 _position)
+bool InputSystem::Initialize(InputVector2 _position, bool _focused, bool _inside,
+    CursorControl _control, void* _context)
 {
     Shutdown();
     try
@@ -59,10 +61,15 @@ bool InputSystem::Initialize(InputVector2 _position)
         return false;
     }
 
+    m_control = _control;
+    m_context = _context;
+    m_effective = CursorMode::Normal;
+    m_pending.focused = _focused;
+    m_pending.inside = _inside;
     if (std::isfinite(_position.x) && std::isfinite(_position.y))
     {
         m_pending.position = _position;
-        m_hasMouseBaseline = true;
+        m_hasMouseBaseline = _focused && _inside;
     }
     m_published = m_pending;
     return true;
@@ -70,11 +77,142 @@ bool InputSystem::Initialize(InputVector2 _position)
 
 void InputSystem::Shutdown()
 {
+    if (m_control)
+        ApplyMode(CursorMode::Normal);
+    m_control = nullptr;
+    m_context = nullptr;
+    m_requested = CursorMode::Normal;
+    m_effective.reset();
+    m_restorePending = false;
+    m_ignorePositionEcho = false;
     m_hasMouseBaseline = false;
     m_pending = {};
     m_published = {};
     EventBuffer{}.swap(m_pendingEvents);
     EventBuffer{}.swap(m_publishedEvents);
+}
+
+void InputSystem::ResetMouseBaseline(InputVector2 _position)
+{
+    m_hasMouseBaseline = std::isfinite(_position.x) && std::isfinite(_position.y);
+    if (m_hasMouseBaseline)
+        m_pending.position = _position;
+    m_ignorePositionEcho = m_hasMouseBaseline;
+}
+
+bool InputSystem::ApplyMode(CursorMode _mode)
+{
+    if (m_effective == _mode)
+        return true;
+
+    InputVector2 position{};
+    m_applyingMode = true;
+    const bool applied = m_control(m_context, _mode, position);
+    m_applyingMode = false;
+    if (!applied)
+    {
+        m_effective.reset();
+        m_hasMouseBaseline = false;
+        m_ignorePositionEcho = false;
+        std::fprintf(stderr, "InputSystem: failed to apply cursor mode %d\n", static_cast<int>(_mode));
+        return false;
+    }
+
+    m_effective = _mode;
+    if (m_pending.focused)
+        ResetMouseBaseline(position);
+    return true;
+}
+
+bool InputSystem::SetCursorMode(CursorMode _mode)
+{
+    if (!m_control || m_applyingMode)
+        return false;
+
+    switch (_mode)
+    {
+    case CursorMode::Normal:
+    case CursorMode::Hidden:
+    case CursorMode::Confined:
+    case CursorMode::Disabled:
+        break;
+    default:
+#ifndef NDEBUG
+        static const bool reported = (std::fputs("InputSystem: invalid cursor mode\n", stderr), true);
+        (void)reported;
+#endif
+        return false;
+    }
+
+    if (m_pending.focused)
+    {
+        m_restorePending = false;
+        const CursorMode previous = m_effective.value_or(m_requested);
+        if (!ApplyMode(_mode))
+        {
+            ApplyMode(previous);
+            return false;
+        }
+    }
+    m_requested = _mode;
+    return true;
+}
+
+void InputSystem::OnFocus(bool _focused, std::optional<InputVector2> _position)
+{
+    if (m_pending.focused == _focused)
+        return;
+
+    m_pending.focused = _focused;
+    Record(FocusEvent{_focused});
+    m_hasMouseBaseline = false;
+    m_ignorePositionEcho = false;
+    m_restorePending = _focused && m_control;
+    if (_focused)
+    {
+        if (_position)
+            ResetMouseBaseline(*_position);
+        return;
+    }
+
+    // Synthetic releases follow enum order, with modifiers sampled after each release.
+    for (std::size_t i = 0; i < m_pending.keys.size(); ++i)
+    {
+        auto& state = m_pending.keys[i];
+        if (!state.down)
+            continue;
+        const auto key = static_cast<Key>(i);
+        state.SetDown(false);
+        m_pending.modifiers.Update(key, false);
+        Record(KeyboardEvent{key, InputAction::Release, ReleaseReason::FocusLost});
+    }
+    for (std::size_t i = 0; i < m_pending.buttons.size(); ++i)
+    {
+        auto& state = m_pending.buttons[i];
+        if (!state.down)
+            continue;
+        state.SetDown(false);
+        Record(MouseButtonEvent{static_cast<MouseButton>(i), InputAction::Release,
+            ReleaseReason::FocusLost, m_pending.position});
+    }
+    if (m_control)
+        ApplyMode(CursorMode::Normal);
+}
+
+void InputSystem::OnCursorBoundary(bool _inside)
+{
+    if (m_pending.inside == _inside)
+        return;
+
+    m_pending.inside = _inside;
+    Record(CursorBoundaryEvent{_inside});
+    // During an external drag GLFW can keep delivering positions across the edge.
+    if (_inside && std::none_of(m_pending.buttons.begin(), m_pending.buttons.end(),
+        [](const DigitalInputState& _button) { return _button.down; }))
+    {
+        m_hasMouseBaseline = false;
+        m_ignorePositionEcho = false;
+    }
 }
 
 void InputSystem::Record(const InputEvent::Payload& _payload)
@@ -134,7 +272,7 @@ void InputSystem::DigitalInputState::SetDown(bool _down)
 
 void InputSystem::OnKey(Key _key, InputAction _action)
 {
-    if (!IsValid(_key, m_pending.keys))
+    if (!m_pending.focused || !IsValid(_key, m_pending.keys))
         return;
 
     auto& state = m_pending.keys[static_cast<std::size_t>(_key)];
@@ -161,7 +299,7 @@ void InputSystem::OnKey(Key _key, InputAction _action)
 
 void InputSystem::OnMouseButton(MouseButton _button, bool _down)
 {
-    if (!IsValid(_button, m_pending.buttons))
+    if (!m_pending.focused || !IsValid(_button, m_pending.buttons))
         return;
 
     auto& state = m_pending.buttons[static_cast<std::size_t>(_button)];
@@ -175,6 +313,9 @@ void InputSystem::OnMouseButton(MouseButton _button, bool _down)
 
 void InputSystem::OnMouseMove(InputVector2 _position)
 {
+    if (!m_pending.focused || m_applyingMode)
+        return;
+
     if (!std::isfinite(_position.x) || !std::isfinite(_position.y))
     {
 #ifndef NDEBUG
@@ -184,6 +325,12 @@ void InputSystem::OnMouseMove(InputVector2 _position)
         return;
     }
 
+    if (m_ignorePositionEcho)
+    {
+        m_ignorePositionEcho = false;
+        if (_position.x == m_pending.position.x && _position.y == m_pending.position.y)
+            return;
+    }
     InputVector2 delta{};
     if (m_hasMouseBaseline)
         delta = {_position.x - m_pending.position.x, _position.y - m_pending.position.y};
@@ -196,6 +343,9 @@ void InputSystem::OnMouseMove(InputVector2 _position)
 
 void InputSystem::OnMouseWheel(InputVector2 _scroll)
 {
+    if (!m_pending.focused)
+        return;
+
     if (!std::isfinite(_scroll.x) || !std::isfinite(_scroll.y))
     {
 #ifndef NDEBUG
@@ -212,6 +362,9 @@ void InputSystem::OnMouseWheel(InputVector2 _scroll)
 
 void InputSystem::OnTextInput(char32_t _codePoint)
 {
+    if (!m_pending.focused)
+        return;
+
     if (_codePoint > 0x10FFFF || (_codePoint >= 0xD800 && _codePoint <= 0xDFFF))
     {
 #ifndef NDEBUG
@@ -226,6 +379,14 @@ void InputSystem::OnTextInput(char32_t _codePoint)
 
 void InputSystem::PublishFrame()
 {
+    // On Win32 GLFW also processes cursor capture after its focus callback returns.
+    if (m_restorePending)
+    {
+        m_restorePending = false;
+        if (!ApplyMode(m_requested))
+            ApplyMode(CursorMode::Normal);
+    }
+
     if (m_pending.overflow != EventOverflowReason::None && m_pending.overflow != m_published.overflow)
     {
         std::fprintf(stderr, "InputSystem: event overflow (%s), kept %zu, dropped %zu\n",
