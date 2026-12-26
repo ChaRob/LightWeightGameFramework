@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=${{ matrix.config }}
       - name: Build
         run: cmake --build build --parallel 2
       - name: API tests
-        run: ctest --test-dir build --output-on-failure -C ${{ matrix.config }}
+        run: ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }}
       - name: Asset build test with mismatched caller environment
         shell: pwsh
         run: |
@@ -30,7 +30,7 @@ jobs:
           $env:LIB = "C:\invalid-lib"
           $env:LIBPATH = "C:\invalid-libpath"
           $env:VSCMD_ARG_TGT_ARCH = "x86"
-          ctest --test-dir build --output-on-failure -C ${{ matrix.config }} -R '^AssetBuildTests$'
+          ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }} -R '^AssetBuildTests$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure packaged SampleGame
         run: cmake -S . -B build -DLWGF_SAMPLE_ASSET_MODE=PACKAGE -DLWGF_SAMPLE_ASSET_PART_SIZE=65536
