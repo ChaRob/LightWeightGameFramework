@@ -158,12 +158,21 @@ namespace
 void Application::KeyCallback(GLFWwindow* _window, int _key, int, int _action, int)
 {
     auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
-    if (!app || (_action != GLFW_PRESS && _action != GLFW_RELEASE))
-        return; // OS repeat does not change digital state.
+    if (!app)
+        return;
+
+    InputAction action;
+    switch (_action)
+    {
+    case GLFW_PRESS:   action = InputAction::Press; break;
+    case GLFW_RELEASE: action = InputAction::Release; break;
+    case GLFW_REPEAT:  action = InputAction::Repeat; break;
+    default: return;
+    }
 
     const auto it = std::find(std::begin(kGlfwKeyCodes), std::end(kGlfwKeyCodes), _key);
     if (it != std::end(kGlfwKeyCodes))
-        app->m_input.OnKey(static_cast<Key>(it - std::begin(kGlfwKeyCodes)), _action == GLFW_PRESS);
+        app->m_input.OnKey(static_cast<Key>(it - std::begin(kGlfwKeyCodes)), action);
 }
 
 void Application::MouseButtonCallback(GLFWwindow* _window, int _button, int _action, int)
@@ -254,7 +263,13 @@ bool Application::Initialize(const char* _windowTitle)
     double x = 0.0;
     double y = 0.0;
     glfwGetCursorPos(m_window, &x, &y);
-    m_input.Initialize({x, m_height - y});
+    if (!m_input.Initialize({x, m_height - y}))
+    {
+        glfwDestroyWindow(m_window);
+        m_window = nullptr;
+        glfwTerminate();
+        return false;
+    }
     glfwSetWindowUserPointer(m_window, this);
     glfwSetKeyCallback(m_window, KeyCallback);
     glfwSetMouseButtonCallback(m_window, MouseButtonCallback);

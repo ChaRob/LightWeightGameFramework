@@ -147,6 +147,29 @@ git submodule update --init --recursive
 개발용 테스트는 기본적으로 꺼져 있습니다. CMake 구성 시 `-DBUILD_TESTING=ON`을 지정하고 빌드한 뒤
 `ctest --test-dir <빌드 디렉터리> --output-on-failure`로 실행합니다.
 
+## 프레임 입력 이벤트
+
+현재 키보드(Press, Release, OS Repeat), 마우스 좌·우·가운데 버튼과 이동을 수신 순서대로 기록합니다.
+휠, 문자, 포커스와 커서 경계는 이벤트 자료형만 정의되어 있습니다.
+
+```cpp
+const auto& input = app.GetInput();
+for (const auto& event : input.GetEvents())
+{
+    const auto* key = event.GetIf<KeyboardEvent>();
+    if (key && key->key == Key::S && key->action == InputAction::Press
+        && event.GetModifiers().IsCtrl())
+    {
+        // Ctrl을 같은 프레임에 뗐어도 S를 누른 시점의 상태로 처리합니다.
+    }
+}
+```
+
+- `event.GetModifiers()`는 해당 입력 직후의 상태이며 `input.GetModifiers()`는 BeginFrame에서 확정된 상태입니다.
+- `GetEvents()`는 여러 번 읽어도 내용이 유지됩니다. 반환된 span과 내부 포인터·참조는 다음 BeginFrame 시작 또는 종료 시 만료됩니다. 오래 보관할 이벤트는 값으로 복사하세요.
+- 두 버퍼는 각각 256개로 시작하며 필요한 경우 두 배씩 확장하고 종료까지 재사용합니다.
+- 수집 구간당 4,096개를 초과하거나 확장에 실패하면 그 구간의 남은 이벤트 기록을 중단합니다. `HasEventOverflow()`와 `GetDroppedEventCount()`로 누락을 확인하세요. 기록된 부분의 순서는 유지되며 현재 입력 상태는 계속 갱신됩니다.
+
 ## 키보드 입력
 
 `<framework/Key.h>`의 `Key`는 GLFW 3.5.1에서 정의한 **120개의 실제 키 식별자**를 모두 지원합니다. 기존 `Key::W`, `Key::ESCAPE`, 방향키 API는 그대로 사용할 수 있습니다.
