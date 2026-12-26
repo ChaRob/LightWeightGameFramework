@@ -164,6 +164,155 @@ public:
         return 0;
     }
 
+    static int Focus()
+    {
+        InputSystem input;
+        CHECK(input.Initialize({1, 1}, true, true));
+        CHECK(input.IsFocused() && input.IsCursorInside());
+        input.OnMouseButton(MouseButton::Button8, true);
+        input.OnKey(Key::LEFT_SHIFT, InputAction::Press);
+        input.OnKey(Key::A, InputAction::Press);
+        input.OnMouseButton(MouseButton::Left, true);
+        input.PublishFrame();
+        input.OnMouseMove({6, -2});
+        input.OnFocus(false);
+        input.OnFocus(false);
+        input.OnKey(Key::A, InputAction::Release);
+        input.OnKey(Key::B, InputAction::Press);
+        input.OnMouseButton(MouseButton::Right, true);
+        input.OnMouseButton(MouseButton::Left, false);
+        input.OnMouseMove({100, 100});
+        input.OnMouseWheel({1, 2});
+        input.OnTextInput(U'x');
+        input.OnCursorBoundary(false);
+        input.OnCursorBoundary(false);
+        CHECK(input.IsFocused() && input.IsKeyDown(Key::A) && input.GetEvents().size() == 4);
+        input.PublishFrame();
+        const auto events = input.GetEvents();
+        CHECK(!input.IsFocused() && !input.IsCursorInside() && events.size() == 7);
+        CHECK(events[1].GetIf<FocusEvent>() && !events[1].GetIf<FocusEvent>()->focused);
+        CHECK(events[1].GetModifiers().IsShift() && events[2].GetModifiers().IsShift());
+        CHECK(!events[3].GetModifiers().IsShift() && !input.GetModifiers().IsShift());
+        const auto* a = events[2].GetIf<KeyboardEvent>();
+        CHECK(a && a->key == Key::A && a->action == InputAction::Release);
+        CHECK(a->releaseReason == ReleaseReason::FocusLost && input.IsKeyReleased(Key::A));
+        const auto* shift = events[3].GetIf<KeyboardEvent>();
+        CHECK(shift && shift->key == Key::LEFT_SHIFT && input.IsKeyReleased(shift->key));
+        const auto* left = events[4].GetIf<MouseButtonEvent>();
+        CHECK(left && left->button == MouseButton::Left && left->position.y == -2);
+        CHECK(left->releaseReason == ReleaseReason::FocusLost && input.IsMouseButtonReleased(left->button));
+        const auto* last = events[5].GetIf<MouseButtonEvent>();
+        CHECK(last && last->button == MouseButton::Button8 && !input.IsMouseButtonDown(last->button));
+        CHECK(events[6].GetIf<CursorBoundaryEvent>() && !input.IsKeyDown(Key::B));
+        CHECK(input.GetMouseDelta().x == 5 && input.GetMouseWheel().x == 0);
+
+        input.OnCursorBoundary(true);
+        input.OnFocus(true);
+        input.OnFocus(true);
+        input.OnKey(Key::A, InputAction::Repeat);
+        input.OnKey(Key::A, InputAction::Release);
+        input.OnMouseMove({100, 200});
+        input.PublishFrame();
+        CHECK(input.IsFocused() && input.IsCursorInside() && input.GetEvents().size() == 3);
+        CHECK(!input.IsKeyDown(Key::A) && !input.IsKeyPressed(Key::A));
+        CHECK(input.GetMouseDelta().x == 0 && input.GetMouseDelta().y == 0);
+
+        input.OnMouseButton(MouseButton::Left, true);
+        input.OnCursorBoundary(false);
+        input.OnMouseMove({-3, 10});
+        input.PublishFrame();
+        CHECK(input.IsFocused() && !input.IsCursorInside() && input.IsMouseButtonDown(MouseButton::Left));
+        CHECK(input.GetMouseX() == -3 && input.GetMouseDelta().x == -103);
+        input.OnMouseButton(MouseButton::Left, false);
+        input.OnCursorBoundary(true);
+        input.OnMouseMove({80, 50});
+        input.PublishFrame();
+        CHECK(input.GetMouseDelta().x == 0 && input.IsMouseButtonReleased(MouseButton::Left));
+        const auto* up = input.GetEvents().front().GetIf<MouseButtonEvent>();
+        CHECK(up && up->releaseReason == ReleaseReason::Normal && up->position.x == -3);
+
+        input.OnKey(Key::LEFT_ALT, InputAction::Press);
+        input.OnMouseButton(MouseButton::Right, true);
+        for (int i = 0; i < 4094; ++i)
+            input.OnTextInput(U'a');
+        input.OnFocus(false);
+        input.PublishFrame();
+        CHECK(input.GetDroppedEventCount() == 3 && !input.IsFocused());
+        CHECK(input.IsKeyPressed(Key::LEFT_ALT) && input.IsKeyReleased(Key::LEFT_ALT));
+        CHECK(!input.GetModifiers().IsAlt() && input.IsMouseButtonReleased(MouseButton::Right));
+        return 0;
+    }
+
+    static int Cursor()
+    {
+        struct Platform
+        {
+            InputSystem* input;
+            int calls = 0;
+            int failures = 0;
+            CursorMode mode = CursorMode::Normal;
+        };
+        InputSystem input;
+        Platform platform{&input};
+        const auto apply = [](void* _context, CursorMode _mode, InputVector2& _position)
+        {
+            auto& p = *static_cast<Platform*>(_context);
+            ++p.calls;
+            p.input->OnMouseMove({777, 888}); // synchronous mode change callback
+            if (p.failures > 0)
+            {
+                --p.failures;
+                return false;
+            }
+            p.mode = _mode;
+            _position = {100, 200};
+            return true;
+        };
+        CHECK(!input.SetCursorMode(CursorMode::Disabled) && !input.GetEffectiveCursorMode());
+        CHECK(input.Initialize({5, 5}, false, false, apply, &platform));
+        CHECK(!input.IsFocused() && !input.IsCursorInside());
+        CHECK(input.SetCursorMode(CursorMode::Hidden));
+        CHECK(input.SetCursorMode(CursorMode::Disabled));
+        CHECK(!input.SetCursorMode(static_cast<CursorMode>(99)));
+        CHECK(input.GetCursorMode() == CursorMode::Disabled && platform.calls == 0);
+        CHECK(input.GetEffectiveCursorMode() == CursorMode::Normal);
+        input.OnFocus(true);
+        input.PublishFrame();
+        CHECK(platform.calls == 1 && input.GetEffectiveCursorMode() == CursorMode::Disabled);
+        CHECK(input.GetEvents().size() == 1 && input.GetMouseDelta().x == 0);
+        input.OnMouseMove({100, 200}); // delayed echo
+        input.OnMouseMove({102, 203});
+        CHECK(input.SetCursorMode(CursorMode::Disabled) && platform.calls == 1);
+        input.OnMouseMove({105, 204});
+        CHECK(input.SetCursorMode(CursorMode::Confined));
+        CHECK(input.GetMouseX() == 100 && input.GetEvents().size() == 1);
+        input.PublishFrame();
+        CHECK(input.GetMouseDelta().x == 5 && input.GetMouseDelta().y == 4);
+        CHECK(input.GetEvents().size() == 2 && input.GetEffectiveCursorMode() == CursorMode::Confined);
+
+        platform.failures = 1;
+        CHECK(!input.SetCursorMode(CursorMode::Hidden));
+        CHECK(input.GetCursorMode() == CursorMode::Confined && platform.mode == CursorMode::Confined);
+        CHECK(input.GetEffectiveCursorMode() == CursorMode::Confined && platform.calls == 4);
+        platform.failures = 2;
+        CHECK(!input.SetCursorMode(CursorMode::Hidden) && !input.GetEffectiveCursorMode());
+        CHECK(input.SetCursorMode(CursorMode::Confined) && platform.calls == 7);
+        input.OnFocus(false);
+        CHECK(input.IsFocused() && input.GetEffectiveCursorMode() == CursorMode::Normal);
+        CHECK(input.GetCursorMode() == CursorMode::Confined);
+        CHECK(input.SetCursorMode(CursorMode::Hidden) && platform.calls == 8);
+        input.OnFocus(true);
+        platform.failures = 1;
+        input.PublishFrame();
+        CHECK(input.GetCursorMode() == CursorMode::Hidden);
+        CHECK(input.GetEffectiveCursorMode() == CursorMode::Normal && platform.calls == 10);
+        CHECK(input.SetCursorMode(CursorMode::Hidden) && platform.calls == 11);
+        input.Shutdown();
+        CHECK(platform.mode == CursorMode::Normal && !input.GetEffectiveCursorMode());
+        CHECK(!input.SetCursorMode(CursorMode::Normal));
+        return 0;
+    }
+
     static int Buffers()
     {
         InputSystem input;
@@ -356,6 +505,8 @@ int main()
     CHECK(InputSystemTestAccess::Events() == 0);
     CHECK(InputSystemTestAccess::ExtendedMouse() == 0);
     CHECK(InputSystemTestAccess::Unicode() == 0);
+    CHECK(InputSystemTestAccess::Focus() == 0);
+    CHECK(InputSystemTestAccess::Cursor() == 0);
     CHECK(InputSystemTestAccess::Buffers() == 0);
     CHECK(InputSystemTestAccess::AllocationFailure() == 0);
 }

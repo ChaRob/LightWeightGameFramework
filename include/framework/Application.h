@@ -54,6 +54,9 @@ private:
 
     InputSystem m_input;
 
+    static bool ApplyCursorMode(void* _context, CursorMode _mode, InputVector2& _position);
+    static void FocusCallback(GLFWwindow* _window, int _focused);
+    static void CursorEnterCallback(GLFWwindow* _window, int _inside);
     static void KeyCallback(GLFWwindow* _window, int _key, int, int _action, int);
     static void MouseButtonCallback(GLFWwindow* _window, int _button, int _action, int);
     static void ScrollCallback(GLFWwindow* _window, double _x, double _y);
