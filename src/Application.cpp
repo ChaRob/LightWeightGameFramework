@@ -151,8 +151,11 @@ namespace
         "Every Key value must have a GLFW mapping.");
 
     constexpr MouseButton kMouseButtons[] = {
-        MouseButton::Left, MouseButton::Right, MouseButton::Middle
+        MouseButton::Left, MouseButton::Right, MouseButton::Middle,
+        MouseButton::Button4, MouseButton::Button5, MouseButton::Button6,
+        MouseButton::Button7, MouseButton::Button8
     };
+    static_assert(std::size(kMouseButtons) == GLFW_MOUSE_BUTTON_LAST + 1);
 }
 
 void Application::KeyCallback(GLFWwindow* _window, int _key, int, int _action, int)
@@ -192,6 +195,20 @@ void Application::CursorPositionCallback(GLFWwindow* _window, double _x, double 
         app->m_input.OnMouseMove({_x, app->m_height - _y});
 }
 
+void Application::ScrollCallback(GLFWwindow* _window, double _x, double _y)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnMouseWheel({_x, _y});
+}
+
+void Application::CharCallback(GLFWwindow* _window, unsigned int _codePoint)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnTextInput(static_cast<char32_t>(_codePoint));
+}
+
 Application::~Application()
 {
     if (m_window != nullptr)
@@ -199,6 +216,8 @@ Application::~Application()
         glfwSetKeyCallback(m_window, nullptr);
         glfwSetMouseButtonCallback(m_window, nullptr);
         glfwSetCursorPosCallback(m_window, nullptr);
+        glfwSetScrollCallback(m_window, nullptr);
+        glfwSetCharCallback(m_window, nullptr);
         glfwSetWindowUserPointer(m_window, nullptr);
         m_input.Shutdown();
         glfwDestroyWindow(m_window);
@@ -274,6 +293,8 @@ bool Application::Initialize(const char* _windowTitle)
     glfwSetKeyCallback(m_window, KeyCallback);
     glfwSetMouseButtonCallback(m_window, MouseButtonCallback);
     glfwSetCursorPosCallback(m_window, CursorPositionCallback);
+    glfwSetScrollCallback(m_window, ScrollCallback);
+    glfwSetCharCallback(m_window, CharCallback);
 
     m_previousTime = glfwGetTime();
 

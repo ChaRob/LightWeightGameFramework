@@ -149,8 +149,12 @@ git submodule update --init --recursive
 
 ## 프레임 입력 이벤트
 
-현재 키보드(Press, Release, OS Repeat), 마우스 좌·우·가운데 버튼과 이동을 수신 순서대로 기록합니다.
-휠, 문자, 포커스와 커서 경계는 이벤트 자료형만 정의되어 있습니다.
+키보드(Press, Release, OS Repeat), 마우스 8버튼, 이동, 휠, 확정 문자를 수신 순서대로 기록합니다.
+포커스와 커서 경계는 이벤트 자료형만 정의되어 있습니다.
+
+- `GetMouseDelta()`는 오른쪽과 위쪽을 양수로 하는 프레임 이동량입니다. `GetMouseWheel()`은 수평·수직 스크롤 누적값입니다. 두 값은 소수점을 보존하며 입력이 없는 프레임에는 0입니다.
+- `event.GetIf<MouseWheelEvent>()`로 각 스크롤의 위치와 이동량을 확인합니다. `MouseButton::Button4`부터 `Button8`까지도 기존 버튼 API로 조회합니다. 실제 수신 여부는 장치와 OS에 따라 달라집니다.
+- `event.GetIf<TextInputEvent>()`의 `codePoint`는 플랫폼이 전달한 확정 문자 하나입니다. 키 반복과 문자 입력은 독립적입니다. IME 조합, 후보 창, 문자열 편집은 이번 범위에서 제외합니다.
 
 ```cpp
 const auto& input = app.GetInput();
@@ -169,6 +173,14 @@ for (const auto& event : input.GetEvents())
 - `GetEvents()`는 여러 번 읽어도 내용이 유지됩니다. 반환된 span과 내부 포인터·참조는 다음 BeginFrame 시작 또는 종료 시 만료됩니다. 오래 보관할 이벤트는 값으로 복사하세요.
 - 두 버퍼는 각각 256개로 시작하며 필요한 경우 두 배씩 확장하고 종료까지 재사용합니다.
 - 수집 구간당 4,096개를 초과하거나 확장에 실패하면 그 구간의 남은 이벤트 기록을 중단합니다. `HasEventOverflow()`와 `GetDroppedEventCount()`로 누락을 확인하세요. 기록된 부분의 순서는 유지되며 현재 입력 상태는 계속 갱신됩니다.
+
+### Windows 수동 입력 테스트
+
+`BUILD_TESTING=ON`으로 빌드한 뒤 Ninja 기준으로 빌드 폴더의 `tests/InputManualTests.exe`를 실행합니다.
+콘솔에서 항목을 선택하고 열린 검은 창에 입력하세요. ESC로 창을 닫은 뒤 콘솔에 p(통과), f(실패) 또는 Enter(미검증)를 입력합니다.
+
+1. 마우스를 오른쪽·위쪽으로 이동해 양의 Delta를 확인합니다. 가능한 버튼의 누름·해제와 휠의 개별 값 및 프레임 합계를 확인합니다.
+2. 영문, 숫자, 기호를 입력하고 한글 ‘한’을 입력한 뒤 공백으로 확정합니다. 콘솔에서 `U+D55C`를 확인합니다. 한글 조합 중 표시나 글꼴 렌더링은 검사하지 않습니다.
 
 ## 키보드 입력
 
