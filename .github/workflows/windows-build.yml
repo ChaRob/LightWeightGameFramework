@@ -22,6 +22,11 @@ jobs:
         run: cmake --build build --parallel 2
       - name: API tests
         run: ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }}
+      - name: Input memory measurements
+        shell: pwsh
+        run: |
+          Select-String -Path build/Testing/Temporary/LastTest.log -Pattern '^LWGF input:' |
+            ForEach-Object { $_.Line }
       - name: Asset build test with mismatched caller environment
         shell: pwsh
         run: |
