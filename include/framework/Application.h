@@ -1,7 +1,6 @@
 #pragma once
 
-#include <framework/Key.h>
-#include <framework/MouseButton.h>
+#include <framework/InputSystem.h>
 
 struct GLFWwindow;
 
@@ -23,9 +22,14 @@ public:
 
     float GetDeltaTime() const;
 
+    InputSystem& GetInput() { return m_input; }
+    const InputSystem& GetInput() const { return m_input; }
+
+    // Compatibility only. Prefer GetInput() for keyboard and mouse queries.
+    // Pressed and Released may both be true in one frame.
     bool IsKeyDown(Key _key) const;
-	bool IsKeyPressed(Key _key) const;
-	bool IsKeyReleased(Key _key) const;
+    bool IsKeyPressed(Key _key) const;
+    bool IsKeyReleased(Key _key) const;
 
     void RequestClose();
 
@@ -48,9 +52,14 @@ private:
     int m_width = 1280;
     int m_height = 720;
 
-	bool m_keyCurrent[static_cast<int>(Key::Count)] = {};
-	bool m_keyPrevious[static_cast<int>(Key::Count)] = {};
+    InputSystem m_input;
 
-    bool m_mouseButtonCurrent[3] = {};
-    bool m_mouseButtonPrevious[3] = {};
+    static bool ApplyCursorMode(void* _context, CursorMode _mode, InputVector2& _position);
+    static void FocusCallback(GLFWwindow* _window, int _focused);
+    static void CursorEnterCallback(GLFWwindow* _window, int _inside);
+    static void KeyCallback(GLFWwindow* _window, int _key, int, int _action, int);
+    static void MouseButtonCallback(GLFWwindow* _window, int _button, int _action, int);
+    static void ScrollCallback(GLFWwindow* _window, double _x, double _y);
+    static void CharCallback(GLFWwindow* _window, unsigned int _codePoint);
+    static void CursorPositionCallback(GLFWwindow* _window, double _x, double _y);
 };

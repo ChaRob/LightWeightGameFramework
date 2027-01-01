@@ -17,11 +17,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=${{ matrix.config }}
       - name: Build
         run: cmake --build build --parallel 2
       - name: API tests
-        run: ctest --test-dir build --output-on-failure -C ${{ matrix.config }}
+        run: ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }}
+      - name: Input memory measurements
+        shell: pwsh
+        run: |
+          Select-String -Path build/Testing/Temporary/LastTest.log -Pattern '^LWGF input:' |
+            ForEach-Object { $_.Line }
       - name: Asset build test with mismatched caller environment
         shell: pwsh
         run: |
@@ -30,8 +35,32 @@ jobs:
           $env:LIB = "C:\invalid-lib"
           $env:LIBPATH = "C:\invalid-libpath"
           $env:VSCMD_ARG_TGT_ARCH = "x86"
-          ctest --test-dir build --output-on-failure -C ${{ matrix.config }} -R '^AssetBuildTests$'
+          ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }} -R '^AssetBuildTests$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify default Release build excludes tests
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          $deps = (Resolve-Path build/_deps).Path
+          cmake -S . -B standalone -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DFETCHCONTENT_SOURCE_DIR_GLFW=$deps/glfw-src" `
+            "-DFETCHCONTENT_SOURCE_DIR_STB=$deps/stb-src" `
+            "-DFETCHCONTENT_SOURCE_DIR_MINIAUDIO=$deps/miniaudio-src"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Select-String -Path standalone/CMakeCache.txt -Pattern '^BUILD_TESTING:BOOL=OFF$' -Quiet)) {
+            throw 'Expected tests off by default'
+          }
+          cmake --build standalone --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-ChildItem standalone -File -Recurse -Filter '*Tests.exe') {
+            throw 'Test executable in standalone build'
+          }
+          ./tests/Manual/Measure-Input.ps1 -BuildDir standalone -InspectOnly | Format-List
+          @('Application,ProcessID,TimeInMs,MsBetweenPresents',
+            'SampleGame.exe,42,0,10', 'SampleGame.exe,42,60000,30') |
+            Set-Content build/test-frames.csv -Encoding utf8
+          $result = ./tests/Manual/Measure-Input.ps1 -Csv build/test-frames.csv
+          if ($result.FPS -ne 50 -or $result.P99Ms -ne 30) { throw 'Incorrect frame summary' }
       - name: Configure packaged SampleGame
         run: cmake -S . -B build -DLWGF_SAMPLE_ASSET_MODE=PACKAGE -DLWGF_SAMPLE_ASSET_PART_SIZE=65536
       - name: Build packaged SampleGame
@@ -44,3 +73,6 @@ jobs:
           & ./build/AssetPackerTests.exe --compare ./sample/assets ./build/sample/assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path ./build/sample/assets/images.jpg) { throw "Loose assets in packaged build" }
+          if (Get-ChildItem build/sample -File -Recurse -Filter '*Tests.exe') {
+            throw 'Test executable in SampleGame output'
+          }

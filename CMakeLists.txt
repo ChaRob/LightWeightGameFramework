@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LightWeightGameFramework
-    VERSION 0.0.9
+    VERSION 0.1.0
     LANGUAGES C CXX)
 
 include(FetchContent)
@@ -100,6 +100,7 @@ add_library(
     STATIC
 
     src/Application.cpp
+    src/InputSystem.cpp
     src/Renderer2D.cpp
     src/Texture2D.cpp
     src/SpriteAnimation.cpp
@@ -152,8 +153,10 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 endif()
 # Device-independent API tests (CI hosts do not require sound output).
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    option(BUILD_TESTING "Build LWGF tests" OFF)
     include(CTest)
     if(BUILD_TESTING)
+        add_subdirectory(tests)
         add_executable(SplitAssetDataTests tests/SplitAssetDataTests.cpp)
         target_link_libraries(SplitAssetDataTests PRIVATE lwgf_asset_io)
         add_test(NAME SplitAssetDataTests COMMAND SplitAssetDataTests)

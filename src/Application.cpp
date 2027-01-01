@@ -1,6 +1,8 @@
 #include <framework/Application.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <iostream>
 #include <iterator>
 #include <glad/gl.h>
@@ -10,7 +12,7 @@
 
 namespace
 {
-    // Ordered to match the public Key enum. Only valid GLFW keys are polled.
+    // Ordered to match the public Key enum. Unknown platform keys are ignored.
     constexpr int kGlfwKeyCodes[] =
     {
         // Printable keys
@@ -149,50 +151,143 @@ namespace
     static_assert(std::size(kGlfwKeyCodes) == static_cast<std::size_t>(Key::Count),
         "Every Key value must have a GLFW mapping.");
 
-    int ConvertMouseButton(MouseButton _button)
+    constexpr MouseButton kMouseButtons[] = {
+        MouseButton::Left, MouseButton::Right, MouseButton::Middle,
+        MouseButton::Button4, MouseButton::Button5, MouseButton::Button6,
+        MouseButton::Button7, MouseButton::Button8
+    };
+    static_assert(std::size(kMouseButtons) == GLFW_MOUSE_BUTTON_LAST + 1);
+}
+
+void Application::KeyCallback(GLFWwindow* _window, int _key, int, int _action, int)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (!app)
+        return;
+
+    InputAction action;
+    switch (_action)
     {
-        switch (_button)
-        {
-        case MouseButton::Left:
-            return GLFW_MOUSE_BUTTON_LEFT;
-
-        case MouseButton::Right:
-            return GLFW_MOUSE_BUTTON_RIGHT;
-
-        case MouseButton::Middle:
-            return GLFW_MOUSE_BUTTON_MIDDLE;
-        }
-
-        return GLFW_MOUSE_BUTTON_LEFT;
+    case GLFW_PRESS:   action = InputAction::Press; break;
+    case GLFW_RELEASE: action = InputAction::Release; break;
+    case GLFW_REPEAT:  action = InputAction::Repeat; break;
+    default: return;
     }
 
-    int GetMouseButtonIndex(MouseButton _button)
+    const auto it = std::find(std::begin(kGlfwKeyCodes), std::end(kGlfwKeyCodes), _key);
+    if (it != std::end(kGlfwKeyCodes))
+        app->m_input.OnKey(static_cast<Key>(it - std::begin(kGlfwKeyCodes)), action);
+}
+
+void Application::MouseButtonCallback(GLFWwindow* _window, int _button, int _action, int)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (!app || (_action != GLFW_PRESS && _action != GLFW_RELEASE))
+        return;
+
+    if (static_cast<std::size_t>(_button) < std::size(kMouseButtons))
+        app->m_input.OnMouseButton(kMouseButtons[_button], _action == GLFW_PRESS);
+}
+
+void Application::CursorPositionCallback(GLFWwindow* _window, double _x, double _y)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnMouseMove({_x, app->m_height - _y});
+}
+
+void Application::ScrollCallback(GLFWwindow* _window, double _x, double _y)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnMouseWheel({_x, _y});
+}
+
+void Application::CharCallback(GLFWwindow* _window, unsigned int _codePoint)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnTextInput(static_cast<char32_t>(_codePoint));
+}
+
+bool Application::ApplyCursorMode(void* _context, CursorMode _mode, InputVector2& _position)
+{
+    auto& app = *static_cast<Application*>(_context);
+    int mode;
+    switch (_mode)
     {
-        switch (_button)
-        {
-        case MouseButton::Left:
-            return 0;
-
-        case MouseButton::Right:
-            return 1;
-
-        case MouseButton::Middle:
-            return 2;
-        }
-
-        return 0;
+    case CursorMode::Normal:   mode = GLFW_CURSOR_NORMAL; break;
+    case CursorMode::Hidden:   mode = GLFW_CURSOR_HIDDEN; break;
+    case CursorMode::Confined: mode = GLFW_CURSOR_CAPTURED; break;
+    case CursorMode::Disabled: mode = GLFW_CURSOR_DISABLED; break;
+    default: return false;
     }
 
-    int GetKeyIndex(Key _key)
+    const auto check = [](const char* _operation)
     {
-		return static_cast<int>(_key);
+        const char* description = nullptr;
+        const int error = glfwGetError(&description);
+        if (error == GLFW_NO_ERROR)
+            return true;
+        std::fprintf(stderr, "%s: GLFW error %d (%s)\n", _operation, error,
+            description ? description : "no description");
+        return false;
+    };
+
+    check("Before cursor mode change");
+    glfwSetInputMode(app.m_window, GLFW_CURSOR, mode);
+    if (!check("glfwSetInputMode"))
+        return false;
+    const int actual = glfwGetInputMode(app.m_window, GLFW_CURSOR);
+    if (!check("glfwGetInputMode") || actual != mode)
+        return false;
+
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(app.m_window, &x, &y);
+    if (!check("glfwGetCursorPos"))
+        return false;
+    _position = {x, app.m_height - y};
+    return true;
+}
+
+void Application::FocusCallback(GLFWwindow* _window, int _focused)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (!app)
+        return;
+
+    if (_focused == GLFW_TRUE)
+    {
+        double x = 0.0;
+        double y = 0.0;
+        glfwGetCursorPos(_window, &x, &y);
+        app->m_input.OnFocus(true, InputVector2{x, app->m_height - y});
     }
+    else
+        app->m_input.OnFocus(false);
+}
+
+void Application::CursorEnterCallback(GLFWwindow* _window, int _inside)
+{
+    auto* app = static_cast<Application*>(glfwGetWindowUserPointer(_window));
+    if (app)
+        app->m_input.OnCursorBoundary(_inside == GLFW_TRUE);
 }
 
 Application::~Application()
 {
     if (m_window != nullptr)
     {
+        glfwSetKeyCallback(m_window, nullptr);
+        glfwSetMouseButtonCallback(m_window, nullptr);
+        glfwSetCursorPosCallback(m_window, nullptr);
+        glfwSetScrollCallback(m_window, nullptr);
+        glfwSetCharCallback(m_window, nullptr);
+        glfwSetWindowFocusCallback(m_window, nullptr);
+        glfwSetCursorEnterCallback(m_window, nullptr);
+        m_input.Shutdown();
+        glfwSetWindowUserPointer(m_window, nullptr);
         glfwDestroyWindow(m_window);
         m_window = nullptr;
     }
@@ -252,6 +347,27 @@ bool Application::Initialize(const char* _windowTitle)
         m_height
     );
 
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(m_window, &x, &y);
+    const bool focused = glfwGetWindowAttrib(m_window, GLFW_FOCUSED) == GLFW_TRUE;
+    const bool inside = glfwGetWindowAttrib(m_window, GLFW_HOVERED) == GLFW_TRUE;
+    if (!m_input.Initialize({x, m_height - y}, focused, inside, ApplyCursorMode, this))
+    {
+        glfwDestroyWindow(m_window);
+        m_window = nullptr;
+        glfwTerminate();
+        return false;
+    }
+    glfwSetWindowUserPointer(m_window, this);
+    glfwSetKeyCallback(m_window, KeyCallback);
+    glfwSetMouseButtonCallback(m_window, MouseButtonCallback);
+    glfwSetCursorPosCallback(m_window, CursorPositionCallback);
+    glfwSetScrollCallback(m_window, ScrollCallback);
+    glfwSetCharCallback(m_window, CharCallback);
+    glfwSetWindowFocusCallback(m_window, FocusCallback);
+    glfwSetCursorEnterCallback(m_window, CursorEnterCallback);
+
     m_previousTime = glfwGetTime();
 
     return true;
@@ -264,28 +380,8 @@ bool Application::IsRunning() const
 
 void Application::BeginFrame()
 {
-	const int keyCount = static_cast<int>(Key::Count);
-
-	for (int i = 0; i < keyCount; ++i)
-	{
-		m_keyPrevious[i] = m_keyCurrent[i];
-	}
-
-    for (int i = 0; i < 3; ++i)
-    {
-        m_mouseButtonPrevious[i] = m_mouseButtonCurrent[i];
-    }
-
     glfwPollEvents();
-
-	for (int i = 0; i < keyCount; ++i)
-	{
-		m_keyCurrent[i] = glfwGetKey(m_window, kGlfwKeyCodes[i]) == GLFW_PRESS;
-	}
-
-    m_mouseButtonCurrent[0] = glfwGetMouseButton(m_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    m_mouseButtonCurrent[1] = glfwGetMouseButton(m_window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-    m_mouseButtonCurrent[2] = glfwGetMouseButton(m_window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+    m_input.PublishFrame();
 
     const double currentTime = glfwGetTime();
 
@@ -306,22 +402,17 @@ float Application::GetDeltaTime() const
 
 bool Application::IsKeyDown(Key _key) const
 {
-	const int index = GetKeyIndex(_key);
-	return index >= 0 && index < static_cast<int>(Key::Count) && m_keyCurrent[index];
+    return m_input.IsKeyDown(_key);
 }
 
 bool Application::IsKeyPressed(Key _key) const
 {
-	const int index = GetKeyIndex(_key);
-	return index >= 0 && index < static_cast<int>(Key::Count)
-		&& m_keyCurrent[index] && m_keyPrevious[index] == false;
+    return m_input.IsKeyPressed(_key);
 }
 
 bool Application::IsKeyReleased(Key _key) const
 {
-	const int index = GetKeyIndex(_key);
-	return index >= 0 && index < static_cast<int>(Key::Count)
-		&& m_keyCurrent[index] == false && m_keyPrevious[index];
+    return m_input.IsKeyReleased(_key);
 }
 
 void Application::RequestClose()
@@ -344,41 +435,25 @@ int Application::GetHeight() const
 
 bool Application::IsMouseButtonDown(MouseButton _button) const
 {
-    const int index = GetMouseButtonIndex(_button);
-
-    return m_mouseButtonCurrent[index];
+    return m_input.IsMouseButtonDown(_button);
 }
 
 bool Application::IsMouseButtonPressed(MouseButton _button) const
 {
-    const int index = GetMouseButtonIndex(_button);
-
-    return m_mouseButtonCurrent[index] && m_mouseButtonPrevious[index] == false;
+    return m_input.IsMouseButtonPressed(_button);
 }
 
 bool Application::IsMouseButtonReleased(MouseButton _button) const
 {
-    const int index = GetMouseButtonIndex(_button);
-
-    return m_mouseButtonCurrent[index] == false && m_mouseButtonPrevious[index];
+    return m_input.IsMouseButtonReleased(_button);
 }
 
 double Application::GetMouseX() const
 {
-    double x = 0.0;
-    double y = 0.0;
-
-    glfwGetCursorPos(m_window, &x, &y);
-
-    return x;
+    return m_input.GetMouseX();
 }
 
 double Application::GetMouseY() const
 {
-    double x = 0.0;
-    double y = 0.0;
-
-    glfwGetCursorPos(m_window, &x, &y);
-
-    return static_cast<double>(m_height) - y;
+    return m_input.GetMouseY();
 }
