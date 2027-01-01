@@ -4,6 +4,10 @@ LightWeightGameFramework(LWGF)는 저사양 Windows PC에서도 작은 2D 게임
 
 이 저장소에는 Framework 코드, 문서, Framework 동작 확인을 위한 최소 Sample만 둡니다. 실제 게임 프로젝트는 별도의 Git 저장소에서 관리하고 LWGF를 Git Submodule로 참조합니다.
 
+## v0.1.0 입력 시스템
+
+새 입력 코드는 `app.GetInput()`을 사용합니다. 기존 Application 조회 함수는 호환용입니다. [검증 기록과 측정 결과](docs/Performance/InputSystem.md)를 참고하세요.
+
 ## 기본 구조
 
 예시:
