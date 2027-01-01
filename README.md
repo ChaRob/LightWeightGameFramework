@@ -4,6 +4,10 @@ LightWeightGameFramework(LWGF)는 저사양 Windows PC에서도 작은 2D 게임
 
 이 저장소에는 Framework 코드, 문서, Framework 동작 확인을 위한 최소 Sample만 둡니다. 실제 게임 프로젝트는 별도의 Git 저장소에서 관리하고 LWGF를 Git Submodule로 참조합니다.
 
+## v0.1.0 입력 시스템
+
+새 입력 코드는 `app.GetInput()`을 사용합니다. 기존 Application 조회 함수는 호환용입니다. [검증 기록과 측정 결과](docs/Performance/InputSystem.md)를 참고하세요.
+
 ## 기본 구조
 
 예시:
@@ -202,6 +206,12 @@ if (input.IsKeyPressed(Key::ESCAPE))
 1. 마우스를 오른쪽·위쪽으로 이동해 양의 Delta를 확인합니다. 가능한 버튼의 누름·해제와 휠의 개별 값 및 프레임 합계를 확인합니다.
 2. 영문, 숫자, 기호를 입력하고 한글 ‘한’을 입력한 뒤 공백으로 확정합니다. 콘솔에서 `U+D55C`를 확인합니다. 한글 조합 중 표시나 글꼴 렌더링은 검사하지 않습니다.
 3. Focus and cursor에서 숫자 키 1~4로 Normal, Hidden, Confined, Disabled를 전환합니다. W를 누른 채 Alt+Tab으로 나가서 키를 떼고 복귀합니다. FocusLost 해제, 요청 유지, 적용 모드 복구, 마우스를 움직이지 않았을 때 좌표 점프에 따른 가짜 Delta가 없는지 확인합니다. Normal에서 창 밖으로 드래그한 뒤 놓으면 플랫폼에서 전달한 일반 Release가 표시되어야 합니다.
+
+4. Keys and order에서 W를 길게 누릅니다. 처음에는 Down/Pressed/Released가 1/1/0, 유지 중에는 1/0/0입니다. F2로 상세 출력을 켜고 좌우 Shift와 W, 클릭을 조합합니다. 각 Modifier의 두 자리는 왼쪽·오른쪽 순서입니다. Repeat에서 Pressed가 다시 켜지지 않는지 확인합니다.
+5. Frame delay에서 Space를 누른 직후 0.5초 안에 W를 짧게 눌렀다 뗍니다. 같은 구간에 두 전환이 수집되면 0/1/1, 다음 빈 프레임에는 0/0/0입니다. 실제 장치에서 Overflow가 발생하지 않아도 정상입니다. 정확한 용량과 누락 수는 InputMemoryTests로 검증합니다.
+
+각 항목을 종료하고 다른 메뉴를 다시 실행해 창 생성과 커서 복구를 확인합니다.
+성능은 [측정 절차](docs/Performance/InputSystem.md)에 따라 상세 로그가 없는 SampleGame에서 확인합니다.
 
 ## 키보드 입력
 

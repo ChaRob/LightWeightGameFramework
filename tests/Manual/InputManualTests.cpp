@@ -1,6 +1,8 @@
 #include <framework/Application.h>
 #include <glad/gl.h>
 
+#include <chrono>
+#include <thread>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -107,6 +109,84 @@ namespace
         return true;
     }
 
+    void PrintEvent(const InputEvent& _event)
+    {
+        const auto& mods = _event.GetModifiers();
+        std::cout << "  Ctrl=" << mods.IsLeftCtrl() << mods.IsRightCtrl()
+                  << " Shift=" << mods.IsLeftShift() << mods.IsRightShift()
+                  << " Alt=" << mods.IsLeftAlt() << mods.IsRightAlt()
+                  << " Super=" << mods.IsLeftSuper() << mods.IsRightSuper() << " | ";
+        if (const auto* key = _event.GetIf<KeyboardEvent>())
+        {
+            const char* action = key->action == InputAction::Press ? "press" :
+                key->action == InputAction::Repeat ? "repeat" : "release";
+            std::cout << "key " << static_cast<int>(key->key) << ' ' << action;
+        }
+        else if (const auto* button = _event.GetIf<MouseButtonEvent>())
+            std::cout << "button " << static_cast<int>(button->button) + 1
+                      << (button->action == InputAction::Press ? " press" : " release");
+        else if (const auto* move = _event.GetIf<MouseMoveEvent>())
+            std::cout << "move " << move->position.x << ", " << move->position.y;
+        else if (const auto* wheel = _event.GetIf<MouseWheelEvent>())
+            std::cout << "wheel " << wheel->scrollDelta.x << ", " << wheel->scrollDelta.y;
+        else if (const auto* text = _event.GetIf<TextInputEvent>())
+            std::cout << "text U+" << std::hex << static_cast<unsigned int>(text->codePoint) << std::dec;
+        else if (const auto* focus = _event.GetIf<FocusEvent>())
+            std::cout << "focus " << focus->focused;
+        else if (const auto* boundary = _event.GetIf<CursorBoundaryEvent>())
+            std::cout << "inside " << boundary->inside;
+        std::cout << '\n';
+    }
+
+    bool RunFrames(bool _delay)
+    {
+        Application app;
+        if (!app.Initialize(_delay ? "LWGF | Space: delay next frame 500 ms | Esc: exit"
+                                  : "LWGF | W + modifiers | F2: detail | Esc: exit"))
+            return false;
+        std::cout << (_delay ? "Press Space, then tap W during the delay. Expect pressed and released together.\n"
+                             : "Hold W with left/right modifiers and click. F2 toggles all events (bits: left/right).\n")
+                  << "Repeat must not retrigger pressed. Esc exits.\n";
+        const auto& input = app.GetInput();
+        bool detail = false;
+        bool showNext = false;
+        unsigned int frame = 0;
+        while (app.IsRunning())
+        {
+            app.BeginFrame();
+            ++frame;
+            if (!_delay && input.IsKeyPressed(Key::F2))
+            {
+                detail = !detail;
+                std::cout << "Detailed events: " << detail << '\n';
+            }
+            const bool pause = _delay && input.IsKeyPressed(Key::SPACE);
+            const bool transition = input.IsKeyPressed(Key::W) || input.IsKeyReleased(Key::W)
+                || input.IsMouseButtonPressed(MouseButton::Left) || input.IsMouseButtonReleased(MouseButton::Left);
+            const auto events = input.GetEvents();
+            if (pause || showNext || transition || input.HasEventOverflow() || (detail && !events.empty()))
+            {
+                std::cout << frame << " events=" << events.size() << " dropped=" << input.GetDroppedEventCount()
+                          << " W down/pressed/released=" << input.IsKeyDown(Key::W) << '/'
+                          << input.IsKeyPressed(Key::W) << '/' << input.IsKeyReleased(Key::W)
+                          << " left=" << input.IsMouseButtonDown(MouseButton::Left) << '/'
+                          << input.IsMouseButtonPressed(MouseButton::Left) << '/'
+                          << input.IsMouseButtonReleased(MouseButton::Left) << '\n';
+                if (detail)
+                    for (const auto& event : events)
+                        PrintEvent(event);
+            }
+            showNext = transition || pause || input.HasEventOverflow();
+            if (input.IsKeyPressed(Key::ESCAPE))
+                app.RequestClose();
+            glClear(GL_COLOR_BUFFER_BIT);
+            app.EndFrame();
+            if (pause && app.IsRunning())
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        return true;
+    }
+
     bool Run(bool _text)
     {
         Application app;
@@ -178,13 +258,19 @@ int main()
     std::string choice;
     while (true)
     {
-        std::cout << "\n1 Mouse / 2 Unicode / 3 Focus and cursor / 0 Exit > ";
+        std::cout << "\n1 Mouse / 2 Unicode / 3 Focus and cursor / 4 Keys and order / 5 Frame delay / 0 Exit > ";
         if (!std::getline(std::cin, choice) || choice == "0")
             return 0;
-        if (choice != "1" && choice != "2" && choice != "3")
+        bool ok;
+        if (choice == "1" || choice == "2")
+            ok = Run(choice == "2");
+        else if (choice == "3")
+            ok = RunCursor();
+        else if (choice == "4" || choice == "5")
+            ok = RunFrames(choice == "5");
+        else
             continue;
-
-        if (!(choice == "3" ? RunCursor() : Run(choice == "2")))
+        if (!ok)
         {
             std::cerr << "Window initialization failed. Test not run.\n";
             return 1;

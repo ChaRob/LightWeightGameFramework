@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
     LightWeightGameFramework
-    VERSION 0.0.9
+    VERSION 0.1.0
     LANGUAGES C CXX)
 
 include(FetchContent)

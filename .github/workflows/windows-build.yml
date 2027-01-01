@@ -37,6 +37,30 @@ jobs:
           $env:VSCMD_ARG_TGT_ARCH = "x86"
           ctest --test-dir build --no-tests=error --output-on-failure -C ${{ matrix.config }} -R '^AssetBuildTests$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify default Release build excludes tests
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: |
+          $deps = (Resolve-Path build/_deps).Path
+          cmake -S . -B standalone -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DFETCHCONTENT_SOURCE_DIR_GLFW=$deps/glfw-src" `
+            "-DFETCHCONTENT_SOURCE_DIR_STB=$deps/stb-src" `
+            "-DFETCHCONTENT_SOURCE_DIR_MINIAUDIO=$deps/miniaudio-src"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Select-String -Path standalone/CMakeCache.txt -Pattern '^BUILD_TESTING:BOOL=OFF$' -Quiet)) {
+            throw 'Expected tests off by default'
+          }
+          cmake --build standalone --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-ChildItem standalone -File -Recurse -Filter '*Tests.exe') {
+            throw 'Test executable in standalone build'
+          }
+          ./tests/Manual/Measure-Input.ps1 -BuildDir standalone -InspectOnly | Format-List
+          @('Application,ProcessID,TimeInMs,MsBetweenPresents',
+            'SampleGame.exe,42,0,10', 'SampleGame.exe,42,60000,30') |
+            Set-Content build/test-frames.csv -Encoding utf8
+          $result = ./tests/Manual/Measure-Input.ps1 -Csv build/test-frames.csv
+          if ($result.FPS -ne 50 -or $result.P99Ms -ne 30) { throw 'Incorrect frame summary' }
       - name: Configure packaged SampleGame
         run: cmake -S . -B build -DLWGF_SAMPLE_ASSET_MODE=PACKAGE -DLWGF_SAMPLE_ASSET_PART_SIZE=65536
       - name: Build packaged SampleGame
@@ -49,3 +73,6 @@ jobs:
           & ./build/AssetPackerTests.exe --compare ./sample/assets ./build/sample/assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path ./build/sample/assets/images.jpg) { throw "Loose assets in packaged build" }
+          if (Get-ChildItem build/sample -File -Recurse -Filter '*Tests.exe') {
+            throw 'Test executable in SampleGame output'
+          }
